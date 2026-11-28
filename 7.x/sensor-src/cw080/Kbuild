@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0
+# CW080 sensors: the vendor SDK 2.1.0 PRJ008 drivers, whose headers match the
+# PRJ010 firmware (which is built from the T33 device layer), against the
+# adapter in isp/cw080
+SENSORS := gc5613 gc8613a
+ccflags-y += -I$(src)/../../isp/cw080/include -I$(src)/../../isp/cw080
+ccflags-y += -DCONFIG_KERNEL_4_4_94 -DCONFIG_SOC_PRJ010
+ccflags-y += -Wno-unused-function -Wno-unused-variable -Wno-missing-prototypes -Wno-missing-declarations
+include $(src)/../sensors.mk
