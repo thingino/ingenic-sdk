@@ -682,7 +682,8 @@ static int gc8613a_clk_set(struct tx_isp_subdev *sd, struct clk *sclka, int mclk
 	int ret = 0, i = 0;
 
 	if (mclk == 24000000) {
-		ret = clk_set_parent(sclka, clk_get(NULL, SEN_TCLK));
+		/* the CW080's CIM divider has no EXCLK input: 1080 MHz VPLL / 45 */
+		ret = clk_set_parent(sclka, clk_get(NULL, "vpll"));
 		goto set_clk;
 	}
 
