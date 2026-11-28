@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-2.0
+# tx-isp-cw080.ko: the CW080 (PRJ010) ISP firmware of the vendor SDK 2.1.0
+# (libPRJ010-firmware.hex, isp_20260130a, built against Linux 4.4.94) plus the
+# adapter that lets it run on Linux 7.x.
+
+ccflags-y += -I$(src)/include -I$(src)
+ccflags-y += -DCONFIG_KERNEL_4_4_94 -DCONFIG_SOC_PRJ010 -Wno-unused-function
+
+# the vendor toolchain sets an e_flags bit the mainline one does not know
+ldflags-y += --no-warn-mismatch
+
+tx-isp-cw080-objs := tx-isp-module.o tx-isp-funcs.o tx-isp-abi.o txx-funcs.o \
+		   tx-isp-sinfo.o tx-isp-exports.o tx-isp-twin.o tx-isp-fw.o
+
+obj-m += tx-isp-cw080.o
+
+CW080_FW := sdk/libcw080-firmware.fw
+
+# The firmware's direct imports whose semantics or layout changed on 7.x are
+# redirected to the translators in txx-funcs.c, tx-isp-abi.c and
+# tx-isp-twin.c. printk is a macro now; __copy_user is the same routine as
+# 7.x's __raw_copy_to_user.
+CW080_REDEF := \
+	--redefine-sym printk=_printk \
+	--redefine-sym kfree=cw080_kfree_44 \
+	--redefine-sym __class_create=cw080_class_create_44 \
+	--redefine-sym kmalloc_caches=cw080_kmalloc_caches \
+	--redefine-sym kmem_cache_alloc=cw080_kmem_cache_alloc_44 \
+	--redefine-sym PDE_DATA=cw080_pde_data_44 \
+	--redefine-sym seq_printf=cw080_seq_printf_44 \
+	--redefine-sym seq_read=cw080_seq_read \
+	--redefine-sym seq_lseek=cw080_seq_lseek \
+	--redefine-sym single_release=cw080_single_release \
+	--redefine-sym single_open=cw080_single_open_44 \
+	--redefine-sym proc_create_data=cw080_proc_create_data \
+	--redefine-sym schedule_timeout=cw080_schedule_timeout_44 \
+	--redefine-sym preempt_schedule=cw080_preempt_schedule_44 \
+	--redefine-sym prepare_to_wait_event=cw080_prepare_to_wait_event_44 \
+	--redefine-sym cdev_init=cw080_cdev_init_44 \
+	--redefine-sym cdev_del=cw080_cdev_del_44 \
+	--redefine-sym class_destroy=cw080_class_destroy_44 \
+	--redefine-sym device_destroy=cw080_device_destroy_44 \
+	--redefine-sym clk_get=cw080_clk_get_44 \
+	--redefine-sym clk_set_parent=cw080_clk_set_parent_44 \
+	--redefine-sym queue_work_on=cw080_queue_work_on_44 \
+	--redefine-sym mips_dma_map_ops=cw080_dma_map_ops \
+	--redefine-sym __ioremap=cw080___ioremap_44 \
+	--redefine-sym __iounmap=iounmap \
+	--redefine-sym __copy_user=__raw_copy_to_user \
+	--redefine-sym __div64_32=cw080___div64_32 \
+	--redefine-sym rmem_base=cw080_rmem_base \
+	--redefine-sym rmem_size=cw080_rmem_size \
+	--redefine-sym filp_open=cw080_filp_open \
+	--redefine-sym filp_close=cw080_filp_close
+
+# 4.4.94's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
+# exports the same six symbols in the native format.
+CW080_STRIP := -R '___ksymtab+*' -R '.rel___ksymtab+*' -R __ksymtab_strings \
+	     -R '__ksymtab*' -R '.rel__ksymtab*'
+
+# The firmware's remove callbacks sit in .exit.text but are referenced from
+# its .data, which modpost rejects; as plain text they are never discarded.
+CW080_REDEF += --rename-section .exit.text=.text.cw080_exit \
+	     --rename-section .rel.exit.text=.rel.text.cw080_exit
+
+quiet_cmd_cw080fw = FWFIX   $@
+      cmd_cw080fw = $(OBJCOPY) $(CW080_REDEF) $(CW080_STRIP) $< $@
+
+$(obj)/tx-isp-fw.o: $(src)/$(CW080_FW) FORCE
+	$(call if_changed,cw080fw)
+
+targets += tx-isp-fw.o
