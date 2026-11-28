@@ -33,8 +33,8 @@
 #   CONFIG_INGENIC_I2D     i2d.ko (t40 t41), /dev/i2d rotate/mirror/flip
 
 soc := $(SOC_FAMILY)
-ifeq ($(filter t10 t20 t21 t23 t30 t31 t32 t32pro t33 t40 t41 a1,$(soc)),)
-    $(error ingenic-sdk 7.x: SOC_FAMILY=$(soc) is not supported (t10 t20 t21 t23 t30 t31 t32 t32pro t33 t40 t41 a1))
+ifeq ($(filter t10 t20 t21 t23 t30 t31 t32 t32pro cw080 t33 t40 t41 a1,$(soc)),)
+    $(error ingenic-sdk 7.x: SOC_FAMILY=$(soc) is not supported (t10 t20 t21 t23 t30 t31 t32 t32pro cw080 t33 t40 t41 a1))
 endif
 
 # The T10 runs the T20 ISP, VPU and sensor sources, built under its own names.
@@ -42,6 +42,9 @@ src_soc := $(if $(filter t10,$(soc)),t20,$(soc))
 is_t31  := $(if $(filter t31,$(soc)),y)
 is_t32  := $(if $(filter t32,$(soc)),y)
 is_t32pro := $(if $(filter t32pro,$(soc)),y)
+is_cw080 := $(if $(filter cw080,$(soc)),y)
+# the CW080 is the T32 Pro's die: the T32 Pro's media, audio and TNPU sources
+is_pro  := $(if $(is_t32pro)$(is_cw080),y)
 is_t33  := $(if $(filter t33,$(soc)),y)
 is_t40  := $(if $(filter t40,$(soc)),y)
 is_t41  := $(if $(filter t41,$(soc)),y)
@@ -53,12 +56,12 @@ CONFIG_INGENIC_VPU           ?= $(if $(is_t31)$(is_t40),n,y)
 CONFIG_INGENIC_AVPU          ?= $(if $(is_t31)$(is_t40)$(is_t41),y,n)
 CONFIG_INGENIC_IPU           ?= $(if $(is_t40)$(is_t41),n,y)
 CONFIG_INGENIC_AUDIO         ?= y
-CONFIG_INGENIC_AUDIO_VARIANT ?= $(if $(filter t23 t31 t32 t32pro t33 t40 t41 a1,$(soc)),oss3,oss2)
+CONFIG_INGENIC_AUDIO_VARIANT ?= $(if $(filter t23 t31 t32 t32pro cw080 t33 t40 t41 a1,$(soc)),oss3,oss2)
 CONFIG_INGENIC_HDMI_AUDIO    ?= $(if $(is_a1),y,n)
 CONFIG_INGENIC_AIP           ?= $(if $(is_t41)$(is_a1),y,n)
 CONFIG_INGENIC_SOC_NNA       ?= $(if $(is_t40)$(is_t41)$(is_a1),y,n)
 CONFIG_INGENIC_BSCALER       ?= $(if $(is_t40),y,n)
-CONFIG_INGENIC_TNPU          ?= $(if $(is_t32)$(is_t32pro)$(is_t33),y,n)
+CONFIG_INGENIC_TNPU          ?= $(if $(is_t32)$(is_pro)$(is_t33),y,n)
 CONFIG_INGENIC_VO            ?= $(if $(is_a1),y,n)
 CONFIG_INGENIC_VDEC          ?= $(if $(is_a1),y,n)
 CONFIG_INGENIC_FB            ?= $(if $(is_a1),y,n)
@@ -79,7 +82,7 @@ ifeq ($(CONFIG_INGENIC_SENSOR),y)
 endif
 
 ifeq ($(CONFIG_INGENIC_VPU),y)
-    obj-m += 7.x/vpu/$(if $(is_t32pro)$(is_t33),t32,$(src_soc))/
+    obj-m += 7.x/vpu/$(if $(is_pro)$(is_t33),t32,$(src_soc))/
 endif
 
 ifeq ($(CONFIG_INGENIC_AVPU),y)
@@ -87,14 +90,14 @@ ifeq ($(CONFIG_INGENIC_AVPU),y)
 endif
 
 ifeq ($(CONFIG_INGENIC_IPU),y)
-    obj-m += 7.x/ipu/$(if $(is_t32)$(is_t32pro)$(is_t33),t32/,$(if $(is_a1),a1/,))
+    obj-m += 7.x/ipu/$(if $(is_t32)$(is_pro)$(is_t33),t32/,$(if $(is_a1),a1/,))
 endif
 
 ifeq ($(CONFIG_INGENIC_AUDIO),y)
     ifeq ($(CONFIG_INGENIC_AUDIO_VARIANT),oss2)
         obj-m += 7.x/audio/oss2/
     else
-        obj-m += 7.x/audio/oss3/$(soc)/
+        obj-m += 7.x/audio/oss3/$(if $(is_cw080),t32pro,$(soc))/
     endif
 endif
 
@@ -127,7 +130,7 @@ ifeq ($(CONFIG_INGENIC_BSCALER),y)
 endif
 
 ifeq ($(CONFIG_INGENIC_TNPU),y)
-    obj-m += 7.x/$(if $(is_t32pro),tnpu-t32pro,tnpu)/
+    obj-m += 7.x/$(if $(is_pro),tnpu-t32pro,tnpu)/
 endif
 
 ifeq ($(CONFIG_INGENIC_RMEM),y)
