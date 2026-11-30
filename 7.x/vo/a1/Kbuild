@@ -7,6 +7,9 @@ ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations -Wno-unused-funct
 vo-objs := vo_a1_main.o vo-fw.o
 obj-m += vo.o
 
+# the vendor firmware is built -mnan=legacy; the module's own objects follow the kernel
+ldflags-y += --no-warn-mismatch
+
 VO_FW := sdk/libvde-firmware-1.7.0.fw
 
 # The firmware's direct imports whose semantics or layout changed on 7.x go to

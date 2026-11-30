@@ -7,6 +7,9 @@ ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations -Wno-unused-funct
 fb-objs := fb_a1_main.o fb-fw.o
 obj-m += fb.o
 
+# the vendor firmware is built -mnan=legacy; the module's own objects follow the kernel
+ldflags-y += --no-warn-mismatch
+
 FB_FW := sdk/libfb-firmware-1.7.0.fw
 
 # The firmware's direct imports whose semantics or layout changed on 7.x go to

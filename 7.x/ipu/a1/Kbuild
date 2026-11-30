@@ -7,6 +7,9 @@ ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations
 ipu-a1-objs := ipu_a1_main.o ipu-fw.o
 obj-m += ipu-a1.o
 
+# the vendor firmware is built -mnan=legacy; the module's own objects follow the kernel
+ldflags-y += --no-warn-mismatch
+
 IPU_FW := sdk/libipu-firmware-1.7.0.fw
 
 # The firmware's direct imports whose semantics or layout changed on 7.x go to

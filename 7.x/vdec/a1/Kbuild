@@ -9,6 +9,9 @@ ccflags-$(CONFIG_INGENIC_VDEC_SELFTEST) += -DCONFIG_INGENIC_VDEC_SELFTEST
 vdec-objs := vdec_a1_main.o vdec-fw.o
 obj-m += vdec.o
 
+# the vendor firmware is built -mnan=legacy; the module's own objects follow the kernel
+ldflags-y += --no-warn-mismatch
+
 VDEC_FW := sdk/libvdec-firmware-1.7.0.fw
 
 # The firmware's direct imports whose semantics or layout changed on 7.x go to
