@@ -627,6 +627,33 @@ static const struct {
 
 static struct clk_lookup *t23_clk_lookups[ARRAY_SIZE(t23_clk_aliases)];
 
+/*
+ * The first frame into the ISP core stalls the SoC unless the VPU and IVDC
+ * gates (CLKGR1 bits 0 and 3) are open and the VPU clock is at 600 MHz or
+ * below. The vendor kernels' built-in helix driver held both gates from its
+ * probe; here they follow the firmware's own VPU clock enable
+ * (ispcore_activate_module, before any stream), so the ISP needs neither the
+ * encoder module loaded nor an encoder channel open.
+ */
+#define T23_VPU_MAX_RATE	600000000UL
+
+static struct clk *t23_vpu_clk;
+static struct clk *t23_vpu_gates[2];
+
+static struct clk *t23_cgu_clk(u32 index)
+{
+	struct of_phandle_args args = { .args_count = 1 };
+	struct clk *clk;
+
+	args.np = of_find_compatible_node(NULL, NULL, "ingenic,t23-cgu");
+	if (!args.np)
+		return ERR_PTR(-ENODEV);
+	args.args[0] = index;
+	clk = of_clk_get_from_provider(&args);
+	of_node_put(args.np);
+	return clk;
+}
+
 static struct clk *t23_dt_clk(int i)
 {
 	struct device_node *np;
@@ -638,14 +665,7 @@ static struct clk *t23_dt_clk(int i)
 			return ERR_PTR(-ENODEV);
 		clk = of_clk_get_by_name(np, t23_clk_aliases[i].clock_name);
 	} else {
-		struct of_phandle_args args = { .args_count = 1 };
-
-		np = of_find_compatible_node(NULL, NULL, "ingenic,t23-cgu");
-		if (!np)
-			return ERR_PTR(-ENODEV);
-		args.np = np;
-		args.args[0] = t23_clk_aliases[i].cgu_index;
-		clk = of_clk_get_from_provider(&args);
+		return t23_cgu_clk(t23_clk_aliases[i].cgu_index);
 	}
 	of_node_put(np);
 	return clk;
@@ -659,11 +679,31 @@ static struct clk *priv_clk_get(struct device *dev, const char *id)
 
 static int priv_clk_enable(struct clk *clk)
 {
-	return clk_prepare_enable(clk);
+	int ret = clk_prepare_enable(clk);
+
+	if (ret || !clk_is_match(clk, t23_vpu_clk))
+		return ret;
+	ret = clk_prepare_enable(t23_vpu_gates[0]);
+	if (ret)
+		goto err_vpu;
+	ret = clk_prepare_enable(t23_vpu_gates[1]);
+	if (ret)
+		goto err_gate;
+	return 0;
+
+err_gate:
+	clk_disable_unprepare(t23_vpu_gates[0]);
+err_vpu:
+	clk_disable_unprepare(clk);
+	return ret;
 }
 
 static void priv_clk_disable(struct clk *clk)
 {
+	if (clk_is_match(clk, t23_vpu_clk)) {
+		clk_disable_unprepare(t23_vpu_gates[1]);
+		clk_disable_unprepare(t23_vpu_gates[0]);
+	}
 	clk_disable_unprepare(clk);
 }
 
@@ -684,8 +724,13 @@ static void priv_clk_put(struct clk *clk)
  */
 static int priv_clk_set_rate(struct clk *clk, unsigned long rate)
 {
-	long r = clk_round_rate(clk, rate);
-	int ret = clk_set_rate(clk, r > 0 ? r : rate);
+	long r;
+	int ret;
+
+	if (clk_is_match(clk, t23_vpu_clk) && rate > T23_VPU_MAX_RATE)
+		rate = T23_VPU_MAX_RATE;
+	r = clk_round_rate(clk, rate);
+	ret = clk_set_rate(clk, r > 0 ? r : rate);
 
 	pr_debug("t23-isp: clk %s set_rate %lu -> %ld: %d (now %lu)\n",
 		__clk_get_name(clk), rate, r, ret, clk_get_rate(clk));
@@ -1435,6 +1480,14 @@ void tx_isp_abi_exit(void)
 		t23_clk_lookups[i] = NULL;
 		clkdev_drop(cl);
 	}
+	for (i = 0; i < ARRAY_SIZE(t23_vpu_gates); i++) {
+		if (!IS_ERR_OR_NULL(t23_vpu_gates[i]))
+			clk_put(t23_vpu_gates[i]);
+		t23_vpu_gates[i] = NULL;
+	}
+	if (!IS_ERR_OR_NULL(t23_vpu_clk))
+		clk_put(t23_vpu_clk);
+	t23_vpu_clk = NULL;
 	if (t23_jz_root) {
 		proc_remove(t23_jz_root);
 		t23_jz_root = NULL;
@@ -1498,6 +1551,15 @@ int tx_isp_abi_init(void)
 			goto err;
 		}
 		t23_clk_lookups[i] = cl;
+	}
+
+	t23_vpu_clk = t23_cgu_clk(T23_CLK_VPU);
+	t23_vpu_gates[0] = t23_cgu_clk(T23_CLK_VPUGATE);
+	t23_vpu_gates[1] = t23_cgu_clk(T23_CLK_IVDC);
+	if (IS_ERR(t23_vpu_clk) || IS_ERR(t23_vpu_gates[0]) || IS_ERR(t23_vpu_gates[1])) {
+		pr_err("t23-isp: no VPU clock or gates\n");
+		ret = -ENODEV;
+		goto err;
 	}
 	return 0;
 
