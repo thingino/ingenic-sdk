@@ -86,6 +86,37 @@ static inline void rmem_cache_inv(unsigned long start, unsigned long end)
 	blast_inv_dcache_range(start, end);
 }
 
+/*
+ * A range no smaller than a cache is cheaper to serve with one index-type
+ * pass over the whole cache than with a hit op per line of the range: a
+ * 1080p frame is 97000 lines, the T20's L2 has 4096. This is what the vendor
+ * kernels' dma_cache_sync() does. Index ops write dirty lines back, so on a
+ * FROM_DEVICE sync the range must not be dirty while the device owns it.
+ */
+static inline bool rmem_cache_blast_all(size_t len)
+{
+	struct cpuinfo_mips *c = &cpu_data[0];
+
+	/* the index ops reach the local CPU's L1 only */
+	if (IS_ENABLED(CONFIG_SMP) || len < c->dcache.waysize * c->dcache.ways)
+		return false;
+	if (rmem_cache_has_l2()) {
+		if (len < c->scache.waysize * c->scache.ways ||
+		    (c->scache.linesz != 32 && c->scache.linesz != 64))
+			return false;
+	}
+	preempt_disable();
+	r4k_blast_dcache();
+	if (rmem_cache_has_l2()) {
+		if (c->scache.linesz == 32)
+			blast_scache32();
+		else
+			blast_scache64();
+	}
+	preempt_enable();
+	return true;
+}
+
 static inline void rmem_cache_chunked(void (*op)(unsigned long, unsigned long),
 				      unsigned long start, unsigned long end)
 {
@@ -126,9 +157,14 @@ static inline int rmem_cache_sync_phys(phys_addr_t pa, size_t len,
 	start = CKSEG0ADDR(pa);
 	end = start + len;
 
+	if (rmem_cache_blast_all(len)) {
+		__sync();
+		return 0;
+	}
+
 	if (dir != DMA_FROM_DEVICE) {
 		if (len >= cpu_data[0].dcache.waysize * cpu_data[0].dcache.ways) {
-			/* cheaper than a hit op per line; the L2 has no such shortcut */
+			/* cheaper than a hit op per line */
 			r4k_blast_dcache();
 			rmem_cache_chunked(rmem_cache_wbinv_l2, start, end);
 		} else {
