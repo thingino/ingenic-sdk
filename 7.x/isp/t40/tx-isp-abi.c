@@ -195,46 +195,71 @@ struct device *t40_any_dev(void)
 	return NULL;
 }
 
+/*
+ * The firmware writes two words past the end of tisp_gsm_main_hist, which is
+ * followed by tx_isp_core_driver in its .data: probe and remove become
+ * counters. tx_isp_remove() calls each sub-platform's remove through that
+ * platform_driver, so keep what the drivers held when tx_isp_probe() filled
+ * the table and put it back before the firmware's remove runs.
+ */
+static struct {
+	unsigned long *drv;
+	unsigned long probe, remove;
+} t40_sub_drvs[T40_ISP_NPLATFORMS];
+
+static int t40_noop_remove(void *pdev)
+{
+	return 0;
+}
+
+static void t40_snapshot_drivers(void *drvdata)
+{
+	unsigned long *e = drvdata ? (unsigned long *)((u8 *)drvdata + T40_ISP_PLATFORMS) : NULL;
+	int i;
+
+	for (i = 0; e && i < T40_ISP_NPLATFORMS; i++, e += 2) {
+		unsigned long *drv = (unsigned long *)e[1];
+
+		t40_sub_drvs[i].drv = drv;
+		if (drv) {
+			t40_sub_drvs[i].probe = drv[0];
+			t40_sub_drvs[i].remove = drv[1];
+		}
+	}
+}
+
+static void t40_restore_drivers(void)
+{
+	int i;
+
+	for (i = 0; i < T40_ISP_NPLATFORMS; i++) {
+		unsigned long *drv = t40_sub_drvs[i].drv;
+
+		if (!drv)
+			continue;
+		drv[0] = t40_sub_drvs[i].probe;
+		drv[1] = t40_sub_drvs[i].remove ? t40_sub_drvs[i].remove : (unsigned long)t40_noop_remove;
+		t40_sub_drvs[i].drv = NULL;
+	}
+}
+
 static int t40_twin_probe(struct platform_device *pdev)
 {
 	struct t40_twin_dev *td = t40_dev_by_twin(pdev);
 	struct t40_twin_drv *tr = container_of(to_platform_driver(pdev->dev.driver),
 					       struct t40_twin_drv, twin);
 	t40_pdrv_fn probe = BLOB(tr->blob, T40_PDRV44_PROBE, t40_pdrv_fn);
+	int ret;
 
 	if (!td || !probe)
 		return -ENODEV;
 	/* what 3.10 would have left in the firmware's own object */
 	BLOB(td->blob, T40_PDEV44_DEV + T40_DEV44_DRIVER, void *) =
 		(u8 *)tr->blob + T40_PDRV44_DRIVER;
-	return probe(td->blob);
-}
-
-/*
- * tx_isp_remove() runs each registered sub-platform's remove callback through
- * its 4.4 platform_driver without testing it. One read as NULL on silicon, so
- * give a missing callback a no-op.
- */
-static int t40_noop_remove(void *pdev)
-{
-	return 0;
-}
-
-static void t40_fix_platform_array(void *drvdata)
-{
-	unsigned long *e = drvdata ? (unsigned long *)((unsigned char *)drvdata + T40_ISP_PLATFORMS) : NULL;
-	int i;
-
-	for (i = 0; e && i < T40_ISP_NPLATFORMS; i++, e += 2) {
-		unsigned long *drv = (unsigned long *)e[1];
-
-		if (!drv)
-			continue;
-		if (!drv[1]) {
-			pr_warn("t40-isp: sub-platform %d has no remove callback\n", i);
-			drv[1] = (unsigned long)t40_noop_remove;
-		}
-	}
+	ret = probe(td->blob);
+	if (!ret && !strcmp(pdev->name, "tx-isp"))
+		t40_snapshot_drivers(BLOB(td->blob, T40_PDEV44_DEV + T40_DEV44_DRIVER_DATA, void *));
+	return ret;
 }
 
 static void t40_twin_remove(struct platform_device *pdev)
@@ -247,7 +272,7 @@ static void t40_twin_remove(struct platform_device *pdev)
 	if (!td)
 		return;
 	if (!strcmp(pdev->name, "tx-isp"))
-		t40_fix_platform_array(BLOB(td->blob, T40_PDEV44_DEV + T40_DEV44_DRIVER_DATA, void *));
+		t40_restore_drivers();
 	if (remove)
 		remove(td->blob);
 	BLOB(td->blob, T40_PDEV44_DEV + T40_DEV44_DRIVER, void *) = NULL;
