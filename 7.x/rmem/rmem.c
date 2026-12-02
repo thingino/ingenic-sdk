@@ -27,9 +27,9 @@ static char *ispmem;
 module_param(ispmem, charp, 0444);
 MODULE_PARM_DESC(ispmem, "SIZE@BASE of the ispmem= region libimp may map");
 
-static bool cached;
+static bool cached = true;
 module_param(cached, bool, 0444);
-MODULE_PARM_DESC(cached, "map rmem cacheable (the vendor behaviour); default uncached");
+MODULE_PARM_DESC(cached, "map rmem cacheable, as the vendor kernels do (default); cached=0 maps it uncached");
 
 static bool trace;
 module_param(trace, bool, 0644);
