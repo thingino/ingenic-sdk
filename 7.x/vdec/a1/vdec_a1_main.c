@@ -709,6 +709,32 @@ static void st_remove(void) { }
 
 static struct clk *vdec_clk;
 
+/* the firmware's table of command buffers: node -> { buffer, next }, indexed by buffer id */
+extern void *global_cmdbuf_node[256];
+#define CMDBUF_FILP		52
+#define CMDBUF_REPORTED		64
+
+/*
+ * The firmware's release keeps the last command buffer of a core queued even
+ * when it is done and was never reported, and the hardware-done scan
+ * (check_mc_cmdbuf_irq) hands such a buffer to whichever file has the same
+ * struct file stand-in address. kfree() of the stand-in lets the next open
+ * reuse it, and its poll thread then gets a buffer id it never created.
+ * Mark the closing file's leftovers as reported before the address is freed.
+ */
+static void vdec_release_post(void *filp)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(global_cmdbuf_node); i++) {
+		u32 **node = READ_ONCE(global_cmdbuf_node[i]);
+		u8 *buf = node ? (u8 *)READ_ONCE(*node) : NULL;
+
+		if (buf && *(void **)(buf + CMDBUF_FILP) == filp)
+			*(u32 *)(buf + CMDBUF_REPORTED) = 1;
+	}
+}
+
 /* the firmware only registers its own device: the gate and the MMU memory are ours to set up */
 static void a1_vdec_hw_setup(struct device_node *np)
 {
@@ -743,6 +769,7 @@ static int __init vdec_a1_init(void)
 	irq[0] = virq;
 	a1_vdec_hw_setup(np);
 	of_node_put(np);
+	a1_release_post_hook = vdec_release_post;
 	ret = vdec_init();
 	if (ret)
 		pr_err("vdec: firmware init failed (%d)\n", ret);

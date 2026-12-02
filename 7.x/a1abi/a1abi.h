@@ -775,6 +775,7 @@ static struct a1_misc *a1_misc_twin;
 /* a driver may react around the firmware's open and release (first open, last close) */
 static void (*a1_open_post_hook)(void);
 static void (*a1_release_pre_hook)(void);
+static void (*a1_release_post_hook)(void *filp);
 
 /*
  * One 4.4 file stand-in per open file, kept in the real file's private_data:
@@ -817,6 +818,8 @@ static int a1_misc_release(struct inode *inode, struct file *file)
 		a1_release_pre_hook();
 	if (a1_misc_twin->blob_release)
 		ret = a1_misc_twin->blob_release(inode, f);
+	if (a1_release_post_hook)
+		a1_release_post_hook(f);
 	kfree(f);
 #ifdef CONFIG_INGENIC_VO_TRACE
 	pr_info("a1: release %s pid %d done\n", a1_misc_twin->twin.name, current->pid);
