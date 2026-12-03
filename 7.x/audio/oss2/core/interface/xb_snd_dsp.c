@@ -133,10 +133,19 @@ static void snd_dma_burst(struct dsp_pipe *dp)
 	c->src_maxburst = c->dst_maxburst = bytes / width;
 }
 
+/*
+ * Fragments per DMA period. A period callback makes dma-jz4780 unlink the
+ * descriptors and take an IRQ plus a tasklet per period, and the residue
+ * then only advances at period ends. 0 = one period over the whole buffer
+ * without a callback: no IRQs, the descriptor loops on itself and the
+ * residue is the live DTC. The position is polled by the hrtimer anyway.
+ */
+static int dma_period_frags;
+module_param(dma_period_frags, int, S_IRUGO);
+MODULE_PARM_DESC(dma_period_frags, "fragments (10 ms) per DMA period, 0 = whole buffer, no period IRQ");
+
 static void snd_dma_period_cb(void *arg)
 {
-	/* Set so the DMA driver unlinks descriptors and fires per-period
-	 * IRQs; the position is polled by the hrtimer. */
 }
 
 static void snd_release_dma(struct dsp_pipe *dp, struct device *dev)
@@ -819,6 +828,7 @@ static int jz_asoc_dma_prepare_and_submit(struct dsp_pipe *dp)
 	struct dma_async_tx_descriptor *desc;
 	unsigned long flags = DMA_CTRL_ACK;
 	int index = 0;
+	size_t period;
 
 	if(dp->fragment_size){
 		dp->fragment_cnt = dp->reservesize / dp->fragment_size;
@@ -846,20 +856,26 @@ static int jz_asoc_dma_prepare_and_submit(struct dsp_pipe *dp)
 	snd_dma_burst(dp);
 	dmaengine_slave_config(dp->dma_chan,&dp->dma_config);
 
-	/* One period per fragment: the DMA driver only updates the residue
-	 * at period ends, and wants a callback to unlink descriptors. */
+	period = dp->buffersize;
+	if (dma_period_frags > 0) {
+		period = dma_period_frags * dp->fragment_size;
+		if (dp->buffersize % period)
+			period = dp->fragment_size;
+	}
 	desc = dmaengine_prep_dma_cyclic(dp->dma_chan,
 			dp->paddr,
 			dp->buffersize,
-			dp->fragment_size,
+			period,
 			dp->dma_config.direction,
 			flags);
 	if (!desc) {
 		snd_error_print("cannot prepare slave dma\n");
 		return -EINVAL;
 	}
-	desc->callback = snd_dma_period_cb;
-	desc->callback_param = dp;
+	if (period != dp->buffersize) {
+		desc->callback = snd_dma_period_cb;
+		desc->callback_param = dp;
+	}
 	dmaengine_submit(desc);
 	return 0;
 }
