@@ -171,7 +171,10 @@ unsigned int sensor_alloc_again(unsigned int isp_gain, unsigned char shift, unsi
 		lut++;
 	}
 
-	return 0;
+	/* Request above the highest step <= max_again: clamp to that step
+	 * instead of reporting 0 (1x) and leaving the sensor gain unset. */
+	*sensor_again = (lut - 1)->index;
+	return (lut - 1)->gain;
 }
 
 unsigned int sensor_alloc_again_20(unsigned int isp_gain, unsigned char shift, unsigned int *sensor_again) {
@@ -193,7 +196,10 @@ unsigned int sensor_alloc_again_20(unsigned int isp_gain, unsigned char shift, u
 		lut++;
 	}
 
-	return 0;
+	/* Request above the highest step <= max_again: clamp to that step
+	 * instead of reporting 0 (1x) and leaving the sensor gain unset. */
+	*sensor_again = (lut - 1)->index;
+	return (lut - 1)->gain;
 }
 
 unsigned int sensor_alloc_dgain(unsigned int isp_gain, unsigned char shift, unsigned int *sensor_dgain) {
@@ -266,7 +272,7 @@ struct tx_isp_sensor_attribute sensor_attr = {
 	.dbus_type = TX_SENSOR_DATA_INTERFACE_MIPI,
 	.data_type = TX_SENSOR_DATA_TYPE_LINEAR,
 	.cbus_device = SENSOR_I2C_ADDRESS,
-	.max_again = 393216,
+	.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
 	.max_dgain = 0,
 	.expo_fs = 1,
 	.min_integration_time = 1,
@@ -1314,7 +1320,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
 			sensor_attr.max_integration_time = 2250 - 8;
 			sensor_attr.again = 0;
 			sensor_attr.integration_time = 0x10;
-			sensor_attr.max_again = 393216,
+			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
 			break;
 		case 1:
@@ -1330,7 +1336,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
 			sensor_attr.max_integration_time = 2250 - 8;
 			sensor_attr.again = 0;
 			sensor_attr.integration_time = 0x10;
-			sensor_attr.max_again = 393216,
+			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
 			break;
 		case 2:
