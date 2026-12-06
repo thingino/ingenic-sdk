@@ -274,7 +274,7 @@ static int fwc_apical_isp_core_ops_g_ctrl(void *t, int s, u32 *ctrl)
 		if (ret)
 			return gc_fail("%s:%d:Get Control failed!!!\n", 1,
 				       "apical_isp_g_totalgain", 0x18, ret);
-		ctrl[1] = out[10];
+		ctrl[1] = out[7];
 		return 0;
 	case 0x8000028: GC_ISRA(s, ctrl, apical_isp_max_again_g_ctrl);
 	case 0x8000029: GC_ISRA(s, ctrl, apical_isp_max_dgain_g_ctrl);
