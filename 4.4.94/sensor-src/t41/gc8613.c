@@ -262,7 +262,7 @@ struct tx_isp_sensor_attribute sensor_attr = {
 	.dbus_type = TX_SENSOR_DATA_INTERFACE_MIPI,
 	.data_type = TX_SENSOR_DATA_TYPE_LINEAR,
 	.cbus_device = SENSOR_I2C_ADDRESS,
-	.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+	.max_again = 399272, /* last LUT row (68.2x); must equal a row exactly */
 	.max_dgain = 0,
 	.expo_fs = 1,
 	.min_integration_time = 1,
@@ -1309,7 +1309,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
 			sensor_attr.max_integration_time = 2250 - 8;
 			sensor_attr.again = 0;
 			sensor_attr.integration_time = 0x10;
-			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+			sensor_attr.max_again = 399272, /* last LUT row (68.2x); must equal a row exactly */
 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
 			break;
 		case 1:
@@ -1325,7 +1325,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
 			sensor_attr.max_integration_time = 2250 - 8;
 			sensor_attr.again = 0;
 			sensor_attr.integration_time = 0x10;
-			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+			sensor_attr.max_again = 399272, /* last LUT row (68.2x); must equal a row exactly */
 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
 			break;
 		case 2:
