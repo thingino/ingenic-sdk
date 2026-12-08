@@ -44,7 +44,7 @@ streams both sensors.
 | T21 | closed firmware 1.0.33 (3.10 build) + ABI adapter | `soc-vpu-t21.ko` (helix) | `ipu-t21.ko` | oss2 | ov2735b |
 | T23 | closed firmware 1.3.0 (4.4.94 build; 1.3.0-double with `CONFIG_MULTI_SENSOR=1`) + ABI adapter | `soc-vpu-t23.ko` (helix) | `ipu-t23.ko` | oss3 | sc2336 (sc2336ps0, sc2336ps1 multi-sensor) |
 | T30 | vendor source + Apical blob | `soc-vpu-t30.ko` (helix H.264/JPEG, radix H.265) | `ipu-t30.ko` | oss2 | jxf23, sc2235, sc4236 |
-| T31 | closed firmware 1.1.6 (3.10 build) + ABI adapter | `avpu.ko` (EL150 H.264/H.265/JPEG) | `ipu.ko` | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | gc2053, gc4653, sc4336p |
+| T31 | closed firmware 1.1.6 (3.10 build) + ABI adapter | `avpu.ko` (EL150 H.264/H.265/JPEG) | `ipu.ko` | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | gc2053, gc4653, sc3336p, sc4336p |
 | T32 | closed firmware isp_20260618a (5.15 build) + ABI adapter | `soc-vpu-t32.ko` (helix H.264/JPEG, radix H.265) | `ipu-t32.ko` (IPU v13) | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | sc4336p |
 | T32 Pro | vendor device layer source + closed firmware H20260803b (one build for all vendor kernels) | `soc-vpu-t32pro.ko` (helix H.264/JPEG, radix H.265; sources in `vpu/t32`) | `ipu-t32pro.ko` (IPU v13; sources in `ipu/t32`) | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | gc5613 |
 | CW080 | closed firmware isp_20260130a (PRJ010, 4.4.94 build, vendor SDK 2.1.0) + ABI adapter | `soc-vpu-cw080.ko` (the T32 Pro's helix and radix; sources in `vpu/t32`) | `ipu-cw080.ko` (IPU v13; sources in `ipu/t32`) | oss3 (the T32 Pro's, `audio/oss3/t32pro`) | gc5613, gc8613a |
