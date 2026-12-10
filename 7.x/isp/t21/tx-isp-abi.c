@@ -637,7 +637,78 @@ struct t21_i2c_twin {
 	u8 client310[T21_CLIENT310_SIZE] __aligned(4);
 	u8 driver310[T21_DRIVER310_SIZE] __aligned(4);
 	struct i2c_client *real;
+	bool existing;	/* the client was there before the firmware asked: not ours to unregister */
 };
+
+/*
+ * A sensor driver that owns its i2c client (a V4L2 sensor driver bound to a
+ * device tree node) cannot let the firmware create one. The shim registers
+ * the tx_isp_subdev it built for that client here, and the firmware's
+ * i2c_get_clientdata() gets it back in place of the V4L2 driver's own data.
+ */
+struct t21_foreign {
+	struct i2c_client *client;
+	struct tx_isp_subdev *sd;
+	struct module *owner;
+};
+
+static struct t21_foreign t21_foreign_subdevs[T21_MAX_TWINS];
+
+int tx_isp_foreign_subdev_register(struct i2c_client *client,
+				   struct tx_isp_subdev *sd, struct module *owner)
+{
+	int i, ret = -ENOSPC;
+
+	mutex_lock(&t21_twin_lock);
+	for (i = 0; i < T21_MAX_TWINS; i++) {
+		if (!t21_foreign_subdevs[i].client) {
+			t21_foreign_subdevs[i].sd = sd;
+			t21_foreign_subdevs[i].owner = owner;
+			smp_wmb();
+			t21_foreign_subdevs[i].client = client;
+			ret = 0;
+			break;
+		}
+	}
+	mutex_unlock(&t21_twin_lock);
+	return ret;
+}
+EXPORT_SYMBOL(tx_isp_foreign_subdev_register);
+
+void tx_isp_foreign_subdev_unregister(struct i2c_client *client)
+{
+	int i;
+
+	mutex_lock(&t21_twin_lock);
+	for (i = 0; i < T21_MAX_TWINS; i++)
+		if (t21_foreign_subdevs[i].client == client)
+			t21_foreign_subdevs[i].client = NULL;
+	mutex_unlock(&t21_twin_lock);
+}
+EXPORT_SYMBOL(tx_isp_foreign_subdev_unregister);
+
+static struct t21_foreign *t21_foreign_of(const struct i2c_client *real)
+{
+	int i;
+
+	for (i = 0; i < T21_MAX_TWINS; i++)
+		if (t21_foreign_subdevs[i].client == real)
+			return &t21_foreign_subdevs[i];
+	return NULL;
+}
+
+struct t21_client_key {
+	struct i2c_adapter *adap;
+	unsigned short addr;
+};
+
+static int t21_client_match(struct device *dev, const void *data)
+{
+	const struct t21_client_key *key = data;
+	struct i2c_client *c = i2c_verify_client(dev);
+
+	return c && c->adapter == key->adap && c->addr == key->addr;
+}
 
 static struct t21_i2c_twin *t21_i2c_twins[T21_MAX_TWINS];
 
@@ -674,6 +745,7 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	struct i2c_board_info info;
 	struct i2c_client *real;
 	struct t21_i2c_twin *tw;
+	bool existing;
 	int i;
 
 	memset(&info, 0, sizeof(info));
@@ -681,14 +753,25 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	info.flags = BLOB(info310, 20, unsigned short);
 	info.addr = BLOB(info310, 22, unsigned short);
 	info.platform_data = BLOB(info310, 24, void *);
-	real = i2c_new_client_device(adap, &info);
-	if (IS_ERR(real))
-		return NULL;
+	{
+		struct t21_client_key key = { adap, info.addr };
+		struct device *dev = bus_find_device(&i2c_bus_type, NULL, &key,
+						     t21_client_match);
+
+		real = dev ? i2c_verify_client(dev) : NULL;
+	}
+	existing = !!real;
+	if (!existing) {
+		real = i2c_new_client_device(adap, &info);
+		if (IS_ERR(real))
+			return NULL;
+	}
 
 	tw = kzalloc(sizeof(*tw), GFP_KERNEL);
 	if (!tw)
 		goto err_unregister;
 	tw->real = real;
+	tw->existing = existing;
 	BLOB(tw->client310, T21_CLIENT310_FLAGS, unsigned short) = real->flags;
 	BLOB(tw->client310, T21_CLIENT310_ADDR, unsigned short) = real->addr;
 	memcpy(tw->client310 + T21_CLIENT310_NAME, real->name, I2C_NAME_SIZE);
@@ -700,8 +783,13 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	 * sample registers without its module loaded) gets the driver copy
 	 * too, owner NULL, and the firmware then drops it as unbound.
 	 */
-	BLOB(tw->driver310, T21_DRIVER310_OWNER, struct module *) =
-		real->dev.driver ? real->dev.driver->owner : NULL;
+	{
+		struct t21_foreign *fe = t21_foreign_of(real);
+
+		BLOB(tw->driver310, T21_DRIVER310_OWNER, struct module *) =
+			fe ? fe->owner :
+			real->dev.driver ? real->dev.driver->owner : NULL;
+	}
 	BLOB(tw->client310, T21_CLIENT310_DRIVER, void *) = tw->driver310;
 
 	mutex_lock(&t21_twin_lock);
@@ -719,13 +807,19 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	return (struct i2c_client *)tw->client310;
 
 err_unregister:
-	i2c_unregister_device(real);
+	if (existing)
+		put_device(&real->dev);
+	else
+		i2c_unregister_device(real);
 	return NULL;
 }
 
 static void *priv_i2c_get_clientdata(const struct i2c_client *client)
 {
-	return i2c_get_clientdata(t21_i2c_real(client));
+	struct i2c_client *real = t21_i2c_real(client);
+	struct t21_foreign *fe = t21_foreign_of(real);
+
+	return fe ? (void *)fe->sd : i2c_get_clientdata(real);
 }
 
 static void priv_i2c_set_clientdata(struct i2c_client *client, void *data)
@@ -745,6 +839,11 @@ static void priv_i2c_unregister_device(struct i2c_client *client)
 			if (t21_i2c_twins[i] == tw)
 				t21_i2c_twins[i] = NULL;
 		mutex_unlock(&t21_twin_lock);
+		if (tw->existing) {
+			put_device(&real->dev);
+			kfree(tw);
+			return;
+		}
 		kfree(tw);
 	}
 	i2c_unregister_device(real);
