@@ -31,6 +31,11 @@ struct module;
 struct lock_class_key;
 struct i2c_driver;
 struct tx_isp_subdev;
+struct i2c_client;
+
+int tx_isp_foreign_subdev_register(struct i2c_client *client,
+				   struct tx_isp_subdev *sd, struct module *owner);
+void tx_isp_foreign_subdev_unregister(struct i2c_client *client);
 
 int tx_isp_sinfo_init(void);
 void tx_isp_sinfo_exit(void);
