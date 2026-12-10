@@ -313,27 +313,33 @@ int t32_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *)
 }
 
 /*
- * The firmware's INIT_WORK() ran inline with 4.4's data word (no pool, nothing
- * pending); 7.x keeps different flag bits in it. The first queueing of a work
+ * The firmware's static work_structs (fs_work0.., fd_work0..) and its inline
+ * INIT_WORK() hold the data word of the kernel it was built against: 5.15's
+ * WORK_STRUCT_NO_POOL, 0xffffffe0 (4.4's is 0xfffffe00). On 7.x the same word
+ * reads as a disable depth of 0xffff, so queue_work() refuses the item for
+ * good and the AE results never reach the sensor. The first queueing of a work
  * resets the word, later ones find the pending bit or a live 7.x state.
  */
 #define WORK44_NO_POOL		0xfffffe00u
+#define WORK515_NO_POOL		0xffffffe0u
 
-bool t32_queue_work_44(struct work_struct *work)
+static void t32_work_reset(struct work_struct *work)
 {
 	unsigned long data = atomic_long_read(&work->data);
 
-	if (data == WORK44_NO_POOL)
+	if (data == WORK44_NO_POOL || data == WORK515_NO_POOL)
 		atomic_long_set(&work->data, (unsigned long)WORK_STRUCT_NO_POOL);
+}
+
+bool t32_queue_work_44(struct work_struct *work)
+{
+	t32_work_reset(work);
 	return queue_work(system_wq, work);
 }
 
 bool t32_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work)
 {
-	unsigned long data = atomic_long_read(&work->data);
-
-	if (data == WORK44_NO_POOL)
-		atomic_long_set(&work->data, (unsigned long)WORK_STRUCT_NO_POOL);
+	t32_work_reset(work);
 	return queue_work_on(cpu, wq, work);
 }
 
