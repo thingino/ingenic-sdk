@@ -608,10 +608,87 @@ static int priv_clk_set_rate(struct clk *clk, unsigned long rate)
 /* stands in for the driver of a client no sensor module bound to */
 static struct device_driver t33_no_driver;
 
+/* a device_driver stand-in for a client that is not the firmware's: only .owner (8) is read */
+#define T33_DRIVER44_SIZE	16
+#define T33_DRIVER44_OWNER	8
+
 struct t33_i2c_twin {
 	u8 client44[T33_CLIENT44_SIZE] __aligned(4);
+	u8 driver44[T33_DRIVER44_SIZE] __aligned(4);
 	struct i2c_client *real;
+	struct module *pin;	/* the sensor module, held while the ISP owns the client */
+	bool existing;	/* the client was there before the firmware asked: not ours to unregister */
 };
+
+/*
+ * A sensor driver that owns its i2c client (a V4L2 sensor driver bound to a
+ * device tree node) cannot let the firmware create one. The shim registers
+ * the tx_isp_subdev it built for that client here, and the firmware's
+ * i2c_get_clientdata() gets it back in place of the V4L2 driver's own data.
+ */
+struct t33_foreign {
+	struct i2c_client *client;
+	struct tx_isp_subdev *sd;
+	struct module *owner;
+};
+
+static struct t33_foreign t33_foreign_subdevs[T33_MAX_TWINS];
+
+int tx_isp_foreign_subdev_register(struct i2c_client *client,
+				   struct tx_isp_subdev *sd, struct module *owner)
+{
+	int i, ret = -ENOSPC;
+
+	mutex_lock(&t33_twin_lock);
+	for (i = 0; i < T33_MAX_TWINS; i++) {
+		if (!t33_foreign_subdevs[i].client) {
+			t33_foreign_subdevs[i].sd = sd;
+			t33_foreign_subdevs[i].owner = owner;
+			smp_wmb();
+			t33_foreign_subdevs[i].client = client;
+			ret = 0;
+			break;
+		}
+	}
+	mutex_unlock(&t33_twin_lock);
+	return ret;
+}
+EXPORT_SYMBOL(tx_isp_foreign_subdev_register);
+
+void tx_isp_foreign_subdev_unregister(struct i2c_client *client)
+{
+	int i;
+
+	mutex_lock(&t33_twin_lock);
+	for (i = 0; i < T33_MAX_TWINS; i++)
+		if (t33_foreign_subdevs[i].client == client)
+			t33_foreign_subdevs[i].client = NULL;
+	mutex_unlock(&t33_twin_lock);
+}
+EXPORT_SYMBOL(tx_isp_foreign_subdev_unregister);
+
+static struct t33_foreign *t33_foreign_of(const struct i2c_client *real)
+{
+	int i;
+
+	for (i = 0; i < T33_MAX_TWINS; i++)
+		if (t33_foreign_subdevs[i].client == real)
+			return &t33_foreign_subdevs[i];
+	return NULL;
+}
+
+struct t33_client_key {
+	struct i2c_adapter *adap;
+	unsigned short addr;
+};
+
+static int t33_client_match(struct device *dev, const void *data)
+{
+	const struct t33_client_key *key = data;
+	struct i2c_client *c = i2c_verify_client(dev);
+
+	return c && c->adapter == key->adap && c->addr == key->addr;
+}
 
 static struct t33_i2c_twin *t33_i2c_twins[T33_MAX_TWINS];
 
@@ -648,6 +725,9 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	struct i2c_board_info info;
 	struct i2c_client *real;
 	struct t33_i2c_twin *tw;
+	struct t33_foreign *fe;
+	struct module *owner;
+	bool existing;
 	int i;
 
 	memset(&info, 0, sizeof(info));
@@ -655,14 +735,25 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	info.flags = BLOB(info310, 20, unsigned short);
 	info.addr = BLOB(info310, 22, unsigned short);
 	info.platform_data = BLOB(info310, 24, void *);
-	real = i2c_new_client_device(adap, &info);
-	if (IS_ERR(real))
-		return NULL;
+	{
+		struct t33_client_key key = { adap, info.addr };
+		struct device *dev = bus_find_device(&i2c_bus_type, NULL, &key,
+						     t33_client_match);
+
+		real = dev ? i2c_verify_client(dev) : NULL;
+	}
+	existing = !!real;
+	if (!existing) {
+		real = i2c_new_client_device(adap, &info);
+		if (IS_ERR(real))
+			return NULL;
+	}
 
 	tw = kzalloc(sizeof(*tw), GFP_KERNEL);
 	if (!tw)
 		goto err_unregister;
 	tw->real = real;
+	tw->existing = existing;
 	BLOB(tw->client44, T33_CLIENT44_FLAGS, unsigned short) = real->flags;
 	BLOB(tw->client44, T33_CLIENT44_ADDR, unsigned short) = real->addr;
 	memcpy(tw->client44 + T33_CLIENT44_NAME, real->name, I2C_NAME_SIZE);
@@ -675,8 +766,24 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	 */
 	if (!real->dev.driver)
 		pr_err("t33-isp: no sensor driver for %s at 0x%02x\n", real->name, real->addr);
-	BLOB(tw->client44, T33_CLIENT44_DEV_DRIVER, void *) =
-		real->dev.driver ? (void *)real->dev.driver : (void *)&t33_no_driver;
+	fe = t33_foreign_of(real);
+	if (fe) {
+		/* the shim, not the V4L2 sensor driver the client is bound to, is the sensor module */
+		BLOB(tw->driver44, T33_DRIVER44_OWNER, struct module *) = fe->owner;
+		BLOB(tw->client44, T33_CLIENT44_DEV_DRIVER, void *) = tw->driver44;
+		owner = fe->owner;
+	} else {
+		BLOB(tw->client44, T33_CLIENT44_DEV_DRIVER, void *) =
+			real->dev.driver ? (void *)real->dev.driver : (void *)&t33_no_driver;
+		owner = real->dev.driver ? real->dev.driver->owner : NULL;
+	}
+	/*
+	 * The firmware only holds the sensor module across its own lookup, yet
+	 * calls into the sensor's subdev until it drops the client: without
+	 * this reference rmmod of the sensor frees them under a streaming ISP.
+	 */
+	if (owner && try_module_get(owner))
+		tw->pin = owner;
 
 	mutex_lock(&t33_twin_lock);
 	for (i = 0; i < T33_MAX_TWINS; i++) {
@@ -687,19 +794,26 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	}
 	mutex_unlock(&t33_twin_lock);
 	if (i == T33_MAX_TWINS) {
+		module_put(tw->pin);
 		kfree(tw);
 		goto err_unregister;
 	}
 	return (struct i2c_client *)tw->client44;
 
 err_unregister:
-	i2c_unregister_device(real);
+	if (existing)
+		put_device(&real->dev);
+	else
+		i2c_unregister_device(real);
 	return NULL;
 }
 
 static void *priv_i2c_get_clientdata(const struct i2c_client *client)
 {
-	return i2c_get_clientdata(t33_i2c_real(client));
+	struct i2c_client *real = t33_i2c_real(client);
+	struct t33_foreign *fe = t33_foreign_of(real);
+
+	return fe ? (void *)fe->sd : i2c_get_clientdata(real);
 }
 
 static void priv_i2c_set_clientdata(struct i2c_client *client, void *data)
@@ -711,6 +825,8 @@ static void priv_i2c_unregister_device(struct i2c_client *client)
 {
 	struct t33_i2c_twin *tw = t33_i2c_twin_of(client);
 	struct i2c_client *real = tw ? tw->real : client;
+	struct module *pin = tw ? tw->pin : NULL;
+	bool existing = false;
 	int i;
 
 	if (tw) {
@@ -719,9 +835,14 @@ static void priv_i2c_unregister_device(struct i2c_client *client)
 			if (t33_i2c_twins[i] == tw)
 				t33_i2c_twins[i] = NULL;
 		mutex_unlock(&t33_twin_lock);
+		existing = tw->existing;
 		kfree(tw);
 	}
-	i2c_unregister_device(real);
+	if (existing)
+		put_device(&real->dev);
+	else
+		i2c_unregister_device(real);
+	module_put(pin);
 }
 
 /* ---- gpio: 3.10's PA..PD numbering is the pinctrl-ingenic bank * 32 ---------- */
