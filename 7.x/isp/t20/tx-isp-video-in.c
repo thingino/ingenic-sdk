@@ -9,6 +9,156 @@
 #include <media/v4l2-mediabus.h>
 
 #include "tx-isp-video-in.h"
+
+/*
+ * A sensor that is a V4L2 driver bound to a device tree node (sensor_v4l2)
+ * cannot let the ISP create its i2c client. It registers a subdev wrapping
+ * that client here, keyed by adapter and address, and the registration below
+ * uses it in place of v4l2_i2c_new_subdev_board(); the client is not ours to
+ * unregister.
+ */
+#define TX_ISP_MAX_FOREIGN	4
+static struct {
+	struct v4l2_subdev *sd;
+	int adapter_nr;
+	unsigned short addr;
+	bool found;	/* picked up by tx-isp, not registered by the sensor */
+} tx_isp_foreign[TX_ISP_MAX_FOREIGN];
+static DEFINE_MUTEX(tx_isp_foreign_lock);
+
+int tx_isp_foreign_sensor_register(int adapter_nr, unsigned short addr,
+				   struct v4l2_subdev *sd)
+{
+	int i, ret = -ENOSPC;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++) {
+		if (!tx_isp_foreign[i].sd) {
+			tx_isp_foreign[i].adapter_nr = adapter_nr;
+			tx_isp_foreign[i].addr = addr;
+			tx_isp_foreign[i].sd = sd;
+			tx_isp_foreign[i].found = false;
+			ret = 0;
+			break;
+		}
+	}
+	mutex_unlock(&tx_isp_foreign_lock);
+	return ret;
+}
+EXPORT_SYMBOL(tx_isp_foreign_sensor_register);
+
+void tx_isp_foreign_sensor_unregister(struct v4l2_subdev *sd)
+{
+	int i;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_foreign[i].sd == sd)
+			tx_isp_foreign[i].sd = NULL;
+	mutex_unlock(&tx_isp_foreign_lock);
+}
+EXPORT_SYMBOL(tx_isp_foreign_sensor_unregister);
+
+static struct v4l2_subdev *tx_isp_foreign_find(int adapter_nr, unsigned short addr)
+{
+	struct v4l2_subdev *sd = NULL;
+	int i;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_foreign[i].sd && tx_isp_foreign[i].adapter_nr == adapter_nr &&
+		    tx_isp_foreign[i].addr == addr)
+			sd = tx_isp_foreign[i].sd;
+	mutex_unlock(&tx_isp_foreign_lock);
+	return sd;
+}
+
+static bool tx_isp_is_foreign(struct v4l2_subdev *sd)
+{
+	int i;
+	bool ret = false;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_foreign[i].sd == sd)
+			ret = true;
+	mutex_unlock(&tx_isp_foreign_lock);
+	return ret;
+}
+
+
+struct tx_isp_client_key {
+	int adapter_nr;
+	unsigned short addr;
+};
+
+static int tx_isp_client_match(struct device *dev, const void *data)
+{
+	const struct tx_isp_client_key *key = data;
+	struct i2c_client *c = i2c_verify_client(dev);
+
+	return c && c->adapter->nr == key->adapter_nr && c->addr == key->addr;
+}
+
+/*
+ * A vendor sensor driver whose i2c client came from the device tree is
+ * already bound when libimp asks for the sensor, and the i2c core will not
+ * create a second client at its address: use the subdev it set up.
+ */
+static struct v4l2_subdev *tx_isp_existing_subdev(int adapter_nr, unsigned short addr)
+{
+	struct tx_isp_client_key key = { adapter_nr, addr };
+	struct v4l2_subdev *sd = NULL;
+	struct device *dev;
+	int i;
+
+	dev = bus_find_device(&i2c_bus_type, NULL, &key, tx_isp_client_match);
+	if (!dev)
+		return NULL;
+	if (dev->driver)
+		sd = i2c_get_clientdata(i2c_verify_client(dev));
+	put_device(dev);
+	if (!sd || !v4l2_get_subdev_hostdata(sd))
+		return NULL;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++) {
+		if (!tx_isp_foreign[i].sd) {
+			tx_isp_foreign[i].adapter_nr = adapter_nr;
+			tx_isp_foreign[i].addr = addr;
+			tx_isp_foreign[i].sd = sd;
+			tx_isp_foreign[i].found = true;
+			mutex_unlock(&tx_isp_foreign_lock);
+			return sd;
+		}
+	}
+	mutex_unlock(&tx_isp_foreign_lock);
+	return NULL;
+}
+
+/* Drop the client reference of a sensor the ISP registered, and the client unless it is foreign */
+static void tx_isp_sensor_drop_client(struct v4l2_subdev *sd, bool unregister)
+{
+	struct i2c_client *client = v4l2_get_subdevdata(sd);
+	struct i2c_adapter *adapter = client->adapter;
+
+	if (tx_isp_is_foreign(sd)) {
+		int i;
+
+		v4l2_device_unregister_subdev(sd);
+		mutex_lock(&tx_isp_foreign_lock);
+		for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+			if (tx_isp_foreign[i].sd == sd && tx_isp_foreign[i].found)
+				tx_isp_foreign[i].sd = NULL;
+		mutex_unlock(&tx_isp_foreign_lock);
+		return;
+	}
+	if (adapter)
+		i2c_put_adapter(adapter);
+	if (unregister)
+		i2c_unregister_device(client);
+}
+
 /*
  * Sensor subdevice helper functions
  */
@@ -44,6 +194,17 @@ static long subdev_core_ops_register_sensor(struct tx_isp_video_in_device *vi, v
 	if(info->cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
 		struct i2c_adapter *adapter;
 		struct i2c_board_info board_info;
+
+		sd = tx_isp_foreign_find(info->i2c.i2c_adapter_id, info->i2c.addr);
+		if (!sd)
+			sd = tx_isp_existing_subdev(info->i2c.i2c_adapter_id, info->i2c.addr);
+		if (sd) {
+			if (v4l2_device_register_subdev(v4l2_dev, sd)) {
+				v4l2_warn(v4l2_dev, "Failed to register subdev %s\n", sd->name);
+				return -ISP_ERROR;
+			}
+			goto have_sd;
+		}
 		adapter = i2c_get_adapter(info->i2c.i2c_adapter_id);
 		if (!adapter) {
 			v4l2_warn(v4l2_dev,
@@ -68,6 +229,7 @@ static long subdev_core_ops_register_sensor(struct tx_isp_video_in_device *vi, v
 		v4l2_warn(v4l2_dev, "%s[%d] the type of sensor SBUS hasn't been defined.\n",__func__,__LINE__);
 		return -ISP_ERROR;
 	}
+have_sd:
 	/* add private data of sensor */
 	sensor = (struct tx_isp_sensor *)v4l2_get_subdev_hostdata(sd);
 	sensor->info = *info;
@@ -75,10 +237,12 @@ static long subdev_core_ops_register_sensor(struct tx_isp_video_in_device *vi, v
 	ret = v4l2_subdev_call(sd, core, ioctl, TX_ISP_SENSOR_IOCTL_CHIP_IDENT, NULL);
 	if(ret != ISP_SUCCESS){
 		if(info->cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
-			struct i2c_client *client = v4l2_get_subdevdata(sd);
-			struct i2c_adapter *adapter = client->adapter;
-			if (adapter)
-				i2c_put_adapter(adapter);
+			if (!tx_isp_is_foreign(sd)) {
+				struct i2c_client *client = v4l2_get_subdevdata(sd);
+				struct i2c_adapter *adapter = client->adapter;
+				if (adapter)
+					i2c_put_adapter(adapter);
+			}
 		//	i2c_unregister_device(client);
 		}else{
 		}
@@ -131,11 +295,7 @@ static long subdev_core_ops_release_sensor(struct tx_isp_video_in_device *vi, vo
 	spin_unlock(&vi->slock);
 
 	if(sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
-		struct i2c_client *client = v4l2_get_subdevdata(sd);
-		struct i2c_adapter *adapter = client->adapter;
-		if (adapter)
-			i2c_put_adapter(adapter);
-		i2c_unregister_device(client);
+		tx_isp_sensor_drop_client(sd, true);
 
 	}else if (sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_SPI){
 	}else{
@@ -165,11 +325,7 @@ static long subdev_core_ops_release_all_sensor(struct tx_isp_video_in_device *vi
 		list_del(&sensor->list);
 		sd = &sensor->sd;
 		if(sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
-			struct i2c_client *client = v4l2_get_subdevdata(sd);
-			struct i2c_adapter *adapter = client->adapter;
-			if (adapter)
-				i2c_put_adapter(adapter);
-			i2c_unregister_device(client);
+			tx_isp_sensor_drop_client(sd, true);
 
 		}else if (sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_SPI){
 		}else{

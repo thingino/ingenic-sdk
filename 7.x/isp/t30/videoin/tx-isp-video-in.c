@@ -15,6 +15,156 @@
  * Sensor subdevice helper functions
  */
 
+/*
+ * A sensor that is a V4L2 driver bound to a device tree node (sensor_v4l2)
+ * cannot let the ISP create its i2c client. It registers a subdev wrapping
+ * that client here, keyed by adapter and address, and the registration below
+ * uses it in place of isp_i2c_new_subdev_board(); the client is not ours to
+ * unregister.
+ */
+#define TX_ISP_MAX_FOREIGN	4
+static struct {
+	struct tx_isp_subdev *sd;
+	int adapter_nr;
+	unsigned short addr;
+} tx_isp_foreign[TX_ISP_MAX_FOREIGN];
+static DEFINE_MUTEX(tx_isp_foreign_lock);
+
+int tx_isp_foreign_sensor_register(int adapter_nr, unsigned short addr,
+				   struct tx_isp_subdev *sd)
+{
+	int i, ret = -ENOSPC;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++) {
+		if (!tx_isp_foreign[i].sd) {
+			tx_isp_foreign[i].adapter_nr = adapter_nr;
+			tx_isp_foreign[i].addr = addr;
+			tx_isp_foreign[i].sd = sd;
+			ret = 0;
+			break;
+		}
+	}
+	mutex_unlock(&tx_isp_foreign_lock);
+	return ret;
+}
+EXPORT_SYMBOL(tx_isp_foreign_sensor_register);
+
+void tx_isp_foreign_sensor_unregister(struct tx_isp_subdev *sd)
+{
+	int i;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_foreign[i].sd == sd)
+			tx_isp_foreign[i].sd = NULL;
+	mutex_unlock(&tx_isp_foreign_lock);
+}
+EXPORT_SYMBOL(tx_isp_foreign_sensor_unregister);
+
+static struct tx_isp_subdev *tx_isp_foreign_find(int adapter_nr, unsigned short addr)
+{
+	struct tx_isp_subdev *sd = NULL;
+	int i;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_foreign[i].sd && tx_isp_foreign[i].adapter_nr == adapter_nr &&
+		    tx_isp_foreign[i].addr == addr)
+			sd = tx_isp_foreign[i].sd;
+	mutex_unlock(&tx_isp_foreign_lock);
+	return sd;
+}
+
+static bool tx_isp_is_foreign(struct tx_isp_subdev *sd)
+{
+	bool ret = false;
+	int i;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_foreign[i].sd == sd)
+			ret = true;
+	mutex_unlock(&tx_isp_foreign_lock);
+	return ret;
+}
+
+/*
+ * A client that is there before the ISP asks for it (a device tree node that
+ * a vendor sensor driver binds by name) is used as it is and not ours to
+ * unregister: the ISP only holds a reference on it.
+ */
+static struct i2c_client *tx_isp_existing[TX_ISP_MAX_FOREIGN];
+
+struct tx_isp_client_key {
+	int adapter_nr;
+	unsigned short addr;
+};
+
+static int tx_isp_client_match(struct device *dev, const void *data)
+{
+	const struct tx_isp_client_key *key = data;
+	struct i2c_client *c = i2c_verify_client(dev);
+
+	return c && c->addr == key->addr && c->adapter->nr == key->adapter_nr;
+}
+
+static struct i2c_client *tx_isp_find_client(struct i2c_adapter *adapter,
+					     struct i2c_board_info *info)
+{
+	struct tx_isp_client_key key = { adapter->nr, info->addr };
+	struct device *dev;
+	struct i2c_client *client;
+	int i;
+
+	dev = bus_find_device(&i2c_bus_type, NULL, &key, tx_isp_client_match);
+	if (!dev)
+		return NULL;
+	client = i2c_verify_client(dev);
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (!tx_isp_existing[i]) {
+			tx_isp_existing[i] = client;
+			break;
+		}
+	mutex_unlock(&tx_isp_foreign_lock);
+	if (i == TX_ISP_MAX_FOREIGN) {
+		put_device(dev);
+		return NULL;
+	}
+	return client;
+}
+
+/* True, and forgotten, if the client was found and not created by the ISP */
+static bool tx_isp_put_existing(struct i2c_client *client)
+{
+	bool found = false;
+	int i;
+
+	mutex_lock(&tx_isp_foreign_lock);
+	for (i = 0; i < TX_ISP_MAX_FOREIGN; i++)
+		if (tx_isp_existing[i] == client) {
+			tx_isp_existing[i] = NULL;
+			found = true;
+		}
+	mutex_unlock(&tx_isp_foreign_lock);
+	if (found)
+		put_device(&client->dev);
+	return found;
+}
+
+/* Drop the adapter reference of a sensor the ISP registered, and its client unless it is foreign */
+static void tx_isp_sensor_drop_client(struct tx_isp_subdev *sd)
+{
+	struct i2c_client *client = tx_isp_get_subdevdata(sd);
+	struct i2c_adapter *adapter = client->adapter;
+
+	if (adapter)
+		private_i2c_put_adapter(adapter);
+	if (!tx_isp_is_foreign(sd) && !tx_isp_put_existing(client))
+		private_i2c_unregister_device(client);
+}
+
 /* Load an i2c sub-device. */
 struct tx_isp_subdev *isp_i2c_new_subdev_board(struct i2c_adapter *adapter, struct i2c_board_info *info,
 		const unsigned short *probe_addrs)
@@ -30,7 +180,8 @@ struct tx_isp_subdev *isp_i2c_new_subdev_board(struct i2c_adapter *adapter, stru
 	/* Create the i2c client */
 	if (info->addr == 0)
 		return NULL;
-	else
+	client = tx_isp_find_client(adapter, info);
+	if (!client)
 		client = private_i2c_new_device(adapter, info);
 
 	/* Note: by loading the module first we are certain that c->driver
@@ -54,7 +205,7 @@ struct tx_isp_subdev *isp_i2c_new_subdev_board(struct i2c_adapter *adapter, stru
 error:
 	/* If we have a client but no subdev, then something went wrong and
 	   we must unregister the client. */
-	if (client && sd == NULL)
+	if (client && sd == NULL && !tx_isp_put_existing(client))
 		private_i2c_unregister_device(client);
 	return sd;
 }
@@ -87,7 +238,9 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 		memset(&board_info, 0 , sizeof(board_info));
 		memcpy(&board_info.type, &info->i2c.type, I2C_NAME_SIZE);
 		board_info.addr = info->i2c.addr;
-		sensor_sd = isp_i2c_new_subdev_board(adapter, &board_info, NULL);
+		sensor_sd = tx_isp_foreign_find(info->i2c.i2c_adapter_id, info->i2c.addr);
+		if (!sensor_sd)
+			sensor_sd = isp_i2c_new_subdev_board(adapter, &board_info, NULL);
 		if (IS_ERR_OR_NULL(sensor_sd)) {
 			private_i2c_put_adapter(adapter);
 			ISP_ERROR("Failed to acquire subdev %s, deferring probe\n",
@@ -106,11 +259,11 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 	ret = tx_isp_subdev_call(sensor_sd, core, g_chip_ident, &sensor_sd->chip);
 	if(ret != ISP_SUCCESS){
 		if(info->cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
-			struct i2c_client *client = tx_isp_get_subdevdata(sensor_sd);
-			struct i2c_adapter *adapter = client->adapter;
-			if (adapter)
-				private_i2c_put_adapter(adapter);
-				private_i2c_unregister_device(client);
+			bool foreign = tx_isp_is_foreign(sensor_sd);
+
+			tx_isp_sensor_drop_client(sensor_sd);
+			if (foreign)
+				return -EINVAL;
 		}else{
 		}
 		tx_isp_subdev_deinit(sensor_sd);
@@ -165,11 +318,7 @@ static long subdev_sensor_ops_release_sensor(struct tx_isp_subdev *sd, void *arg
 	private_mutex_unlock(&vi->mlock);
 
 	if(sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
-		struct i2c_client *client = tx_isp_get_subdevdata(sensor_sd);
-		struct i2c_adapter *adapter = client->adapter;
-		if (adapter)
-			private_i2c_put_adapter(adapter);
-		private_i2c_unregister_device(client);
+		tx_isp_sensor_drop_client(sensor_sd);
 
 	}else if (sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_SPI){
 	}else{
@@ -195,11 +344,7 @@ static int subdev_sensor_ops_release_all_sensor(struct tx_isp_subdev *sd)
 		sensor = list_first_entry(&vi->sensors, struct tx_isp_sensor, list);
 		list_del(&sensor->list);
 		if(sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
-			struct i2c_client *client = tx_isp_get_subdevdata(&sensor->sd);
-			struct i2c_adapter *adapter = client->adapter;
-			if (adapter)
-				private_i2c_put_adapter(adapter);
-			private_i2c_unregister_device(client);
+			tx_isp_sensor_drop_client(&sensor->sd);
 
 		}else if (sensor->info.cbus_type == TX_SENSOR_CONTROL_INTERFACE_SPI){
 		}else{

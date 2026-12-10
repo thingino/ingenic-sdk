@@ -84,6 +84,11 @@ void tx_isp_sinfo_sensor_unbind(struct tx_isp_subdev *sd, struct module *owner);
 int tx_isp_sinfo_init(void);
 void tx_isp_sinfo_exit(void);
 
+/* Register a V4L2 sensor subdev wrapping the i2c client at adapter_nr/addr */
+int tx_isp_foreign_sensor_register(int adapter_nr, unsigned short addr,
+				   struct tx_isp_subdev *sd);
+void tx_isp_foreign_sensor_unregister(struct tx_isp_subdev *sd);
+
 #ifndef TX_ISP_SINFO_NO_HOOK
 
 static inline int __sinfo_i2c_add_driver(struct i2c_driver *drv,
