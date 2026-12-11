@@ -10,6 +10,7 @@
 #include <linux/mm.h>
 #include <linux/io.h>
 #include <linux/of.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/dma-mapping.h>
 #include <asm/pgtable.h>
 #include <linux/soc/ingenic/rmem.h>
@@ -19,13 +20,39 @@
 static phys_addr_t rmem_base, rmem_size;
 /*
  * The T10/T20 also carve out "ispmem=" (the ISP's noise-reduction frames),
- * which libimp maps through /dev/rmem too. The T20 kernel has no early_param
- * for it, so it comes in here the way tx-isp takes it.
+ * which libimp maps through /dev/rmem too. board-ingenic.c turns the ispmem=
+ * option into the /reserved-memory/ispmem node, so the region is read from
+ * there, like rmem. The ispmem module parameter (SIZE@BASE) is only a fallback
+ * for a device tree without that node. It must not be put on the kernel
+ * command line as rmem.ispmem=: libimp takes the first "rmem" token of
+ * /proc/cmdline as its pool.
  */
 static phys_addr_t ispmem_base, ispmem_size;
 static char *ispmem;
 module_param(ispmem, charp, 0444);
-MODULE_PARM_DESC(ispmem, "SIZE@BASE of the ispmem= region libimp may map");
+MODULE_PARM_DESC(ispmem, "fallback SIZE@BASE of the ispmem region if the device tree has none");
+
+static void rmem_find_ispmem(void)
+{
+	struct device_node *parent, *np;
+	struct reserved_mem *res = NULL;
+
+	parent = of_find_node_by_path("/reserved-memory");
+	if (!parent)
+		return;
+	for_each_available_child_of_node(parent, np) {
+		if (of_node_name_eq(np, "ispmem")) {
+			res = of_reserved_mem_lookup(np);
+			of_node_put(np);
+			break;
+		}
+	}
+	of_node_put(parent);
+	if (res) {
+		ispmem_base = res->base;
+		ispmem_size = res->size;
+	}
+}
 
 static bool cached = true;
 module_param(cached, bool, 0444);
@@ -176,7 +203,8 @@ static int __init rmem_init(void)
 		pr_err("rmem: no rmem= region on the command line\n");
 		return ret;
 	}
-	if (ispmem) {
+	rmem_find_ispmem();
+	if (!ispmem_size && ispmem) {
 		char *rest;
 
 		ispmem_size = memparse(ispmem, &rest);
@@ -184,9 +212,9 @@ static int __init rmem_init(void)
 			ispmem_base = memparse(rest + 1, NULL);
 		else
 			ispmem_size = 0;
-		if (ispmem_size)
-			pr_info("rmem: ispmem %pa + %pa\n", &ispmem_base, &ispmem_size);
 	}
+	if (ispmem_size)
+		pr_info("rmem: ispmem %pa + %pa\n", &ispmem_base, &ispmem_size);
 	if (cached && !rmem_cache_supported()) {
 		pr_warn("rmem: L1 D-cache can alias, mapping uncached\n");
 		cached = false;

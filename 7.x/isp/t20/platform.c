@@ -10,6 +10,7 @@
 #include <linux/err.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/moduleparam.h>
 #include <linux/slab.h>
@@ -69,7 +70,11 @@ int tx_isp_clk_set_rate(struct clk *clk, unsigned long rate)
 }
 EXPORT_SYMBOL(tx_isp_clk_set_rate);
 
-/* "ispmem=SIZE@BASE" as the vendor kernel's command line option */
+/*
+ * The ispmem= region: the kernel turns the vendor command line option into the
+ * "ispmem" memory-region of the ISP node, which is where it is read from. The
+ * ispmem module parameter (SIZE@BASE) is a fallback for a device tree without it.
+ */
 unsigned long ispmem_base;
 unsigned long ispmem_size;
 EXPORT_SYMBOL(ispmem_base);
@@ -77,7 +82,7 @@ EXPORT_SYMBOL(ispmem_size);
 
 static char *ispmem;
 module_param(ispmem, charp, 0444);
-MODULE_PARM_DESC(ispmem, "temporal noise reduction and WDR buffers, SIZE@BASE");
+MODULE_PARM_DESC(ispmem, "fallback SIZE@BASE of the temporal noise reduction and WDR buffers if the device tree has no ispmem region");
 
 static void tx_isp_pdev_release(struct device *dev)
 {
@@ -191,6 +196,7 @@ static void tx_isp_release_keep_clks(void)
 
 static int tx_isp_glue_probe(struct platform_device *pdev)
 {
+	struct resource ispmem_res;
 	int irq, i, ret;
 	char *rest;
 
@@ -200,11 +206,16 @@ static int tx_isp_glue_probe(struct platform_device *pdev)
 	tx_isp_device_resource[1].start = irq;
 	tx_isp_device_resource[1].end = irq;
 
-	if (ispmem) {
+	if (!of_reserved_mem_region_to_resource_byname(pdev->dev.of_node, "ispmem", &ispmem_res)) {
+		ispmem_base = ispmem_res.start;
+		ispmem_size = resource_size(&ispmem_res);
+	} else if (ispmem) {
 		ispmem_size = memparse(ispmem, &rest);
 		if (*rest == '@')
 			ispmem_base = memparse(rest + 1, NULL);
 	}
+	if (ispmem_size)
+		pr_info("tx-isp: ispmem %#lx + %#lx\n", ispmem_base, ispmem_size);
 
 	tx_isp_np = of_node_get(pdev->dev.of_node);
 	for (i = 0; i < ARRAY_SIZE(tx_isp_keep_clks); i++) {
