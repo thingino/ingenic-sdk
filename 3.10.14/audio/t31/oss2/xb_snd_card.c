@@ -287,13 +287,17 @@ static int xb_snd_probe(struct platform_device *pdev)
 			snd_error_print("SOUND ERROR:Snd device register error.\n");
 			return ret;
 		}
-		/* register device */
+		/*
+		 * register device: the fops look the device up in ddata_head, and
+		 * the node can be opened as soon as it exists, so list it first
+		 */
+		list_add(&ddata->list, &ddata_head);
 		ret = register_sound_special(&xb_snd_fops, ddata->minor);
 		if (ret != ddata->minor) {
+			list_del(&ddata->list);
 			snd_error_print("SOUND ERROR: register sound device error! minor = %d\n", ddata->minor);
 			return ret;
 		}
-		list_add(&ddata->list, &ddata_head);
 	}
 
 	return 0;
