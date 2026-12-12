@@ -248,7 +248,11 @@ struct v4l2_shim {
 	struct tx_isp_sensor sensor;	/* first: the ISP reads it back as the subdev's hostdata */
 	struct shim_core core;
 	struct i2c_driver name_drv;
+	unsigned int pins;
 };
+
+#define SHIM_PIN_INIT	BIT(0)
+#define SHIM_PIN_STREAM	BIT(1)
 
 #define shim_of(sd)	container_of(sd, struct v4l2_shim, sensor.sd)
 
@@ -375,9 +379,28 @@ static int shim_g_chip_ident(struct tx_isp_subdev *sd, struct tx_isp_chip_ident 
 	return 0;
 }
 
+/*
+ * The ISP keeps the subdev and calls into it until it lets the sensor go, and
+ * does not pin the module itself: an rmmod while the ISP is initialised or
+ * streaming left it with a freed subdev (Oops in the ISP).
+ */
+static void shim_pin(struct v4l2_shim *s, unsigned int bit, bool on)
+{
+	unsigned int old = s->pins;
+
+	s->pins = on ? old | bit : old & ~bit;
+	if (!old && s->pins)
+		__module_get(THIS_MODULE);
+	else if (old && !s->pins)
+		module_put(THIS_MODULE);
+}
+
 static int shim_stream(struct v4l2_shim *s, bool enable)
 {
 	int ret = shim_core_s_stream(&s->core, enable);
+
+	if (!ret)
+		shim_pin(s, SHIM_PIN_STREAM, enable);
 
 #ifdef SHIM_ITEMS
 	if (!ret)
@@ -395,11 +418,14 @@ static int shim_init(struct tx_isp_subdev *sd, shim_arg_t arg)
 #ifdef SHIM_ITEMS
 	if (!SHIM_ENABLE(arg)) {
 		s->sensor.video.state = TX_ISP_MODULE_DEINIT;
+		shim_pin(s, SHIM_PIN_INIT, false);
 		return ISP_SUCCESS;
 	}
 #else
-	if (!SHIM_ENABLE(arg))
+	if (!SHIM_ENABLE(arg)) {
+		shim_pin(s, SHIM_PIN_INIT, false);
 		return ISP_SUCCESS;
+	}
 #endif
 
 	ret = shim_core_read_format(&s->core);
@@ -410,7 +436,11 @@ static int shim_init(struct tx_isp_subdev *sd, shim_arg_t arg)
 	s->sensor.video.state = TX_ISP_MODULE_DEINIT;
 #endif
 
-	return shim_sync_attr(s);
+	ret = shim_sync_attr(s);
+	if (!ret)
+		shim_pin(s, SHIM_PIN_INIT, true);
+
+	return ret;
 }
 
 /* the V4L2 driver reset and probed the chip when it bound */
