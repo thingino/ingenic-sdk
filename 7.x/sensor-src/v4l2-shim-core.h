@@ -344,15 +344,10 @@ err_put:
 
 static void shim_core_unbind(struct shim_core *c)
 {
+	/* The ISP normally stopped it already; never leave a sensor clocking frames */
+	shim_core_s_stream(c, false);
 	v4l2_fwnode_endpoint_free(&c->ep);
 	module_put(c->owner);
-	/*
-	 * Some sensors have no stream off (the vendor sequences have none) and
-	 * keep sending frames. Unbinding the driver lets the next bind reset
-	 * the chip: a DVP ISP that is loaded again would otherwise get a VIC
-	 * error from the running sensor and crash.
-	 */
-	device_release_driver(&c->client->dev);
 	put_device(&c->client->dev);
 }
 
