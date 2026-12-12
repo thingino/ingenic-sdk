@@ -76,7 +76,11 @@ struct v4l2_shim {
 	struct tx_isp_sensor sensor;
 	struct shim_core core;
 	struct i2c_driver name_drv;
+	unsigned int pins;
 };
+
+#define SHIM_PIN_INIT	BIT(0)
+#define SHIM_PIN_STREAM	BIT(1)
 
 static struct v4l2_shim *shim;
 static const char *sensor_name;
@@ -140,13 +144,30 @@ static void shim_fill_video(struct v4l2_shim *s)
 	video->vi_max_height = c->height;
 }
 
+/*
+ * The ISP keeps the subdev and calls into it while it is initialised or
+ * streaming, and does not hold the module: an rmmod then crashed the ISP.
+ */
+static void shim_pin(struct v4l2_shim *s, unsigned int bit, bool on)
+{
+	unsigned int old = s->pins;
+
+	s->pins = on ? old | bit : old & ~bit;
+	if (!old && s->pins)
+		__module_get(THIS_MODULE);
+	else if (old && !s->pins)
+		module_put(THIS_MODULE);
+}
+
 static int shim_init(struct v4l2_subdev *sd, u32 enable)
 {
 	struct v4l2_shim *s = container_of(sd, struct v4l2_shim, sensor.sd);
 	int ret;
 
-	if (!enable)
+	if (!enable) {
+		shim_pin(s, SHIM_PIN_INIT, false);
 		return ISP_SUCCESS;
+	}
 
 	ret = shim_core_read_format(&s->core);
 	if (ret)
@@ -154,6 +175,7 @@ static int shim_init(struct v4l2_subdev *sd, u32 enable)
 
 	shim_fill_video(s);
 	shim_sync(s);
+	shim_pin(s, SHIM_PIN_INIT, true);
 
 	return 0;
 }
@@ -168,11 +190,21 @@ static int shim_s_power(struct v4l2_subdev *sd, int on)
 	return 0;
 }
 
+static int shim_stream(struct v4l2_shim *s, int enable)
+{
+	int ret = shim_core_s_stream(&s->core, enable);
+
+	if (!ret)
+		shim_pin(s, SHIM_PIN_STREAM, enable);
+
+	return ret;
+}
+
 static int shim_s_stream(struct v4l2_subdev *sd, int enable)
 {
 	struct v4l2_shim *s = container_of(sd, struct v4l2_shim, sensor.sd);
 
-	return shim_core_s_stream(&s->core, enable);
+	return shim_stream(s, enable);
 }
 
 static long shim_private_ioctl(struct v4l2_shim *s, struct isp_private_ioctl *ctrl)
@@ -199,10 +231,10 @@ static long shim_private_ioctl(struct v4l2_shim *s, struct isp_private_ioctl *ct
 		shim_sync(s);
 		break;
 	case TX_ISP_PRIVATE_IOCTL_SUBDEV_PREPARE_CHANGE:
-		ret = shim_core_s_stream(c, 0);
+		ret = shim_stream(s, 0);
 		break;
 	case TX_ISP_PRIVATE_IOCTL_SUBDEV_FINISH_CHANGE:
-		ret = shim_core_s_stream(c, 1);
+		ret = shim_stream(s, 1);
 		break;
 	default:
 		/* DGAIN, BLACK_LEVEL, WDR: this core has no use for them */
