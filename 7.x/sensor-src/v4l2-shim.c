@@ -25,6 +25,13 @@
  *   T40 T41      4.4.94 firmware of the same ABI as T32/T33 but with the old
  *                attribute layout and tisp_* math exports.
  *
+ * One instance per sensor client, in the order of their endpoints' reg (the
+ * board's slot, then the I2C bus). Only the T23 multi-sensor firmware
+ * (CONFIG_MULTI_SENSOR) takes two: the second registers as <name>s1, which
+ * is what libimp asks for with IMPVI_SEC; every other build binds the first client only. The frame sync of such a pair is the
+ * sensor drivers' (the master and the slave write their own registers), the
+ * ISP's fsync callback has nothing left to do.
+ *
  * The firmware calls the sensor from its frame-start work item or interrupt
  * thread (process context), so the V4L2 control setters may sleep on the
  * I2C bus right there, as the vendor drivers do.
@@ -37,6 +44,9 @@
 #include <tx-isp-common.h>
 #include <sensor-common.h>
 
+#if defined(SHIM_SOC_T23) && defined(CONFIG_MULTI_SENSOR)
+#define SHIM_MULTI_SENSOR	/* the firmware that runs a frame synchronised pair */
+#endif
 #if defined(SHIM_SOC_T21) || defined(SHIM_SOC_T23) || defined(SHIM_SOC_T31)
 #define SHIM_PRIVATE_DRIVER	/* the firmware wants private_driver_get_interface() */
 #endif
@@ -220,6 +230,20 @@ static int apply_delay = 2;
 module_param(apply_delay, int, 0444);
 MODULE_PARM_DESC(apply_delay, "Frames between a gain/exposure write and its effect");
 
+/*
+ * The vendor drivers of some sensors (the os02n10 pair) leave the sensor
+ * streaming from the end of their init table, so it already runs when the ISP
+ * starts the receiver, and the ISP never starts the second sensor of a pair
+ * itself. 1 starts the sensor when the ISP initialises it.
+ */
+#ifdef SHIM_MULTI_SENSOR
+static int stream_at_init = 1;
+#else
+static int stream_at_init;
+#endif
+module_param(stream_at_init, int, 0444);
+MODULE_PARM_DESC(stream_at_init, "Start the sensor's stream when the ISP initialises it, not when it starts the stream");
+
 static int mipi_clk;
 module_param(mipi_clk, int, 0444);
 MODULE_PARM_DESC(mipi_clk, "MIPI clock in Mbit/s for the CSI PHY (0: 2 x link frequency)");
@@ -228,6 +252,12 @@ MODULE_PARM_DESC(mipi_clk, "MIPI clock in Mbit/s for the CSI PHY (0: 2 x link fr
 static int dvp_mode = SENSOR_DVP_HREF_MODE;
 module_param(dvp_mode, int, 0444);
 MODULE_PARM_DESC(dvp_mode, "DVP timing mode: 0 HREF, 1 HSYNC, 2 SONY");
+#endif
+
+#ifdef SHIM_MULTI_SENSOR
+static int fsync_mode = TX_ISP_SENSOR_FSYNC_MODE_MS_REALTIME_MISPLACE;
+module_param(fsync_mode, int, 0444);
+MODULE_PARM_DESC(fsync_mode, "ISP frame sync mode of a sensor pair (the vendor drivers' default, 3)");
 #endif
 
 static uint expo_calls, expo_us_max, expo_us_avg, expo_slow;
@@ -249,6 +279,8 @@ struct v4l2_shim {
 	struct shim_core core;
 	struct i2c_driver name_drv;
 	unsigned int pins;
+	char name[32];			/* what libimp registers the sensor as */
+	unsigned int idx;		/* 0: primary, 1: <name>s1 */
 };
 
 #define SHIM_PIN_INIT	BIT(0)
@@ -256,18 +288,49 @@ struct v4l2_shim {
 
 #define shim_of(sd)	container_of(sd, struct v4l2_shim, sensor.sd)
 
-static struct v4l2_shim *shim;
-static const char *sensor_name;
+/*
+ * One instance per sensor client: two on the T23 multi-sensor firmware (a
+ * frame synchronised pair behind the MIPI switch), one everywhere else. The
+ * second registers as <name>s1, as the vendor's second sensor module does.
+ */
+#ifdef SHIM_MULTI_SENSOR
+#define SHIM_MAX_SENSORS	2
+#else
+#define SHIM_MAX_SENSORS	1
+#endif
+static struct v4l2_shim *shims[SHIM_MAX_SENSORS];
+static unsigned int n_shims;
 
-static unsigned int shim_alloc_again(unsigned int isp_gain, unsigned char shift,
-				     unsigned int *sensor_again)
+static unsigned int shim_alloc_again_of(struct v4l2_shim *s, unsigned int isp_gain,
+					unsigned int *sensor_again)
 {
-	unsigned int t = shim_core_gain_token(&shim->core, isp_gain);
+	unsigned int t = shim_core_gain_token(&s->core, isp_gain);
 
 	*sensor_again = t;
 
-	return shim->core.gain_log2[t];
+	return s->core.gain_log2[t];
 }
+
+/* the firmware's callback has no context: one function per instance */
+#define SHIM_ALLOC_AGAIN(n)							\
+static unsigned int shim_alloc_again##n(unsigned int isp_gain,			\
+					 unsigned char shift,			\
+					 unsigned int *sensor_again)		\
+{										\
+	return shim_alloc_again_of(shims[n], isp_gain, sensor_again);		\
+}
+SHIM_ALLOC_AGAIN(0)
+#if SHIM_MAX_SENSORS > 1
+SHIM_ALLOC_AGAIN(1)
+#endif
+
+static unsigned int (*const shim_alloc_again_fn[SHIM_MAX_SENSORS])(unsigned int,
+		unsigned char, unsigned int *) = {
+	shim_alloc_again0,
+#if SHIM_MAX_SENSORS > 1
+	shim_alloc_again1,
+#endif
+};
 
 /* no digital gain: the ISP supplies what the sensor's steps do not reach */
 static unsigned int shim_alloc_dgain(unsigned int isp_gain, unsigned char shift,
@@ -359,7 +422,7 @@ static void shim_fill_video(struct v4l2_shim *s)
 static int shim_g_chip_ident(struct tx_isp_subdev *sd, struct tx_isp_chip_ident *chip)
 {
 	if (chip) {
-		strscpy(chip->name, sensor_name, sizeof(chip->name));
+		strscpy(chip->name, shim_of(sd)->name, sizeof(chip->name));
 		chip->ident = chip_id;
 		chip->revision = "v4l2";
 	}
@@ -415,14 +478,21 @@ static int shim_init(struct tx_isp_subdev *sd, shim_arg_t arg)
 	struct v4l2_shim *s = shim_of(sd);
 	int ret;
 
+	if (verbose)
+		pr_info("sensor_v4l2: %s init %d\n", s->name, SHIM_ENABLE(arg));
+
 #ifdef SHIM_ITEMS
 	if (!SHIM_ENABLE(arg)) {
 		s->sensor.video.state = TX_ISP_MODULE_DEINIT;
+		if (stream_at_init)
+			shim_stream(s, false);
 		shim_pin(s, SHIM_PIN_INIT, false);
 		return ISP_SUCCESS;
 	}
 #else
 	if (!SHIM_ENABLE(arg)) {
+		if (stream_at_init)
+			shim_stream(s, false);
 		shim_pin(s, SHIM_PIN_INIT, false);
 		return ISP_SUCCESS;
 	}
@@ -439,6 +509,8 @@ static int shim_init(struct tx_isp_subdev *sd, shim_arg_t arg)
 	ret = shim_sync_attr(s);
 	if (!ret)
 		shim_pin(s, SHIM_PIN_INIT, true);
+	if (!ret && stream_at_init)
+		ret = shim_stream(s, true);
 
 	return ret;
 }
@@ -451,6 +523,9 @@ static int shim_reset(struct tx_isp_subdev *sd, shim_arg_t arg)
 
 static int shim_s_stream(struct tx_isp_subdev *sd, shim_arg_t arg)
 {
+	if (verbose)
+		pr_info("sensor_v4l2: %s s_stream %d\n", shim_of(sd)->name, SHIM_ENABLE(arg));
+
 	return shim_stream(shim_of(sd), SHIM_ENABLE(arg));
 }
 
@@ -610,8 +685,30 @@ static struct tx_isp_subdev_video_ops shim_video_ops = {
 	.s_stream = shim_s_stream,
 };
 
+#ifdef SHIM_MULTI_SENSOR
+/*
+ * The sensor drivers program the pair's frame sync themselves; the master
+ * starts it once the ISP's receiver runs, as the vendor driver does here
+ */
+static int shim_fsync(struct tx_isp_subdev *sd, struct tx_isp_sensor_fsync *fsync)
+{
+	struct shim_core *c = &shim_of(sd)->core;
+
+	if (verbose)
+		pr_info("sensor_v4l2: %s fsync place %d call %d\n", shim_of(sd)->name,
+			fsync->place, fsync->call_index);
+	if (fsync->place != TX_ISP_SENSOR_FSYNC_PLACE_STREAMON_AFTER || fsync->call_index || !c->fsync_start)
+		return 0;
+
+	return v4l2_ctrl_s_ctrl(c->fsync_start, 1);
+}
+#endif
+
 static struct tx_isp_subdev_sensor_ops shim_sensor_ops = {
 	.ioctl = shim_ioctl,
+#ifdef SHIM_MULTI_SENSOR
+	.fsync = shim_fsync,
+#endif
 };
 
 static struct tx_isp_subdev_ops shim_ops = {
@@ -622,22 +719,29 @@ static struct tx_isp_subdev_ops shim_ops = {
 
 static u64 shim_dma_mask = ~(u64)0;
 #if defined(SHIM_SOC_T21) || defined(SHIM_SOC_T31) || defined(SHIM_SOC_T23)
-static SHIM_PDEV_T shim_pdev = {
-	.id = -1,
-	.dma_mask = &shim_dma_mask,
-	.coherent_dma_mask = 0xffffffff,
-	.num_resources = 0,
-};
+#define SHIM_PDEV_INIT {						\
+	.id = -1,							\
+	.dma_mask = &shim_dma_mask,					\
+	.coherent_dma_mask = 0xffffffff,				\
+	.num_resources = 0,						\
+}
 #else
-static SHIM_PDEV_T shim_pdev = {
-	.id = -1,
-	.dev = {
-		.dma_mask = &shim_dma_mask,
-		.coherent_dma_mask = 0xffffffff,
-	},
-	.num_resources = 0,
-};
+#define SHIM_PDEV_INIT {						\
+	.id = -1,							\
+	.dev = {							\
+		.dma_mask = &shim_dma_mask,				\
+		.coherent_dma_mask = 0xffffffff,			\
+	},								\
+	.num_resources = 0,						\
+}
 #endif
+/* the subdev keeps its platform device: one each */
+static SHIM_PDEV_T shim_pdev[SHIM_MAX_SENSORS] = {
+	SHIM_PDEV_INIT,
+#if SHIM_MAX_SENSORS > 1
+	SHIM_PDEV_INIT,
+#endif
+};
 
 #ifdef SHIM_MIPI_SC
 static int shim_csi_fmt(u32 code)
@@ -745,8 +849,10 @@ static int shim_fill_attr(struct v4l2_shim *s)
 	struct shim_core *c = &s->core;
 	int ret;
 
-	sensor_name = sensor ?: c->client->name;
-	attr->name = sensor_name;
+	/* the first sensor takes the sensor= override, the second is always <name>s1 */
+	snprintf(s->name, sizeof(s->name), "%s%s", s->idx ? c->client->name : sensor ?: c->client->name,
+		 s->idx ? "s1" : "");
+	attr->name = s->name;
 	attr->chip_id = chip_id;
 	attr->cbus_type = TX_SENSOR_CONTROL_INTERFACE_I2C;
 	attr->cbus_mask = SHIM_SBUS_SAMPLE8 |
@@ -781,8 +887,20 @@ static int shim_fill_attr(struct v4l2_shim *s)
 	video->shvflip = shvflip;
 #endif
 #endif
-	attr->sensor_ctrl.alloc_again = shim_alloc_again;
+	attr->sensor_ctrl.alloc_again = shim_alloc_again_fn[s->idx];
 	attr->sensor_ctrl.alloc_dgain = shim_alloc_dgain;
+
+#ifdef SHIM_MULTI_SENSOR
+	/*
+	 * Frame synchronised pair: the sensors do the sync themselves (their
+	 * driver programs the master and the slave); the ISP only has to know
+	 * it runs two of them, with the vendor's delay between the switches.
+	 */
+	attr->expo_fs = 1;
+	attr->fsync_attr.mode = n_shims > 1 ? fsync_mode : TX_ISP_SENSOR_FSYNC_MODE_CLOSE;
+	attr->fsync_attr.call_times = 1;
+	attr->fsync_attr.sdelay = 100;
+#endif
 
 	video->attr = attr;
 	shim_fill_video(s);
@@ -816,41 +934,32 @@ static void shim_log_bind(struct v4l2_shim *s)
 			s->sensor.attr.mipi.lans, s->sensor.attr.mipi.clk);
 }
 
-static int __init shim_module_init(void)
+static void shim_free(struct v4l2_shim *s, bool registered)
 {
-	struct v4l2_shim *s;
+	if (registered) {
+#ifdef SHIM_FOREIGN_SENSOR
+		tx_isp_foreign_sensor_unregister(&s->sensor.sd);
+#else
+		tx_isp_foreign_subdev_unregister(s->core.client);
+#endif
+		tx_isp_subdev_deinit(&s->sensor.sd);
+		tx_isp_sinfo_driver_del(&s->name_drv);
+	}
+	shim_core_unbind(&s->core);
+	kfree(s);
+}
+
+/* The sensors are registered one after the other: sinfo hands out its slots in that order */
+static int shim_register(struct v4l2_shim *s)
+{
 	int ret;
 
-	s = kzalloc(sizeof(*s), GFP_KERNEL);
-	if (!s)
-		return -ENOMEM;
-
-#ifdef SHIM_OWN_MATH
-	shim_exp_tab_init();
-#endif
-
-	ret = shim_core_bind(&s->core, i2c_adapter_nr, i2c_addr);
-	if (ret)
-		goto err_free;
-
-	ret = shim_fill_attr(s);
-	if (ret)
-		goto err_unbind;
-	shim = s;
-
-#ifdef SHIM_PRIVATE_DRIVER
-	if (private_driver_get_interface()) {
-		ret = -EIO;
-		goto err_unbind;
-	}
-#endif
-
 	/* sinfo wants an i2c_driver for the sensor's name; it is never registered */
-	s->name_drv.driver.name = sensor_name;
+	s->name_drv.driver.name = s->name;
 	tx_isp_sinfo_driver_add(&s->name_drv, s->core.client->addr, THIS_MODULE);
 
-	shim_pdev.name = sensor_name;
-	ret = tx_isp_subdev_init(&shim_pdev, &s->sensor.sd, &shim_ops);
+	shim_pdev[s->idx].name = s->name;
+	ret = tx_isp_subdev_init(&shim_pdev[s->idx], &s->sensor.sd, &shim_ops);
 	if (ret)
 		goto err_sinfo;
 	tx_isp_set_subdevdata(&s->sensor.sd, s->core.client);
@@ -865,36 +974,89 @@ static int __init shim_module_init(void)
 	if (ret)
 		goto err_deinit;
 
-	shim_log_bind(s);
-
 	return 0;
 
 err_deinit:
 	tx_isp_subdev_deinit(&s->sensor.sd);
 err_sinfo:
 	tx_isp_sinfo_driver_del(&s->name_drv);
-err_unbind:
-	shim_core_unbind(&s->core);
-	shim = NULL;
-err_free:
-	kfree(s);
+
+	return ret;
+}
+
+static int __init shim_module_init(void)
+{
+	unsigned int i;
+	int ret;
+
+#ifdef SHIM_OWN_MATH
+	shim_exp_tab_init();
+#endif
+
+#ifdef SHIM_PRIVATE_DRIVER
+	if (private_driver_get_interface())
+		return -EIO;
+#endif
+
+	/*
+	 * Bind every client the device tree gives a sensor endpoint, up to what
+	 * the firmware runs. The module parameters pick the first one.
+	 */
+	for (i = 0; i < SHIM_MAX_SENSORS; i++) {
+		struct v4l2_shim *s = kzalloc(sizeof(*s), GFP_KERNEL);
+
+		if (!s) {
+			ret = -ENOMEM;
+			goto err;
+		}
+		s->idx = i;
+		shims[i] = s;
+		ret = shim_core_bind(&s->core, i ? -1 : i2c_adapter_nr, i ? 0 : i2c_addr,
+				     i ? shims[0]->core.client : NULL);
+		if (ret) {
+			kfree(s);
+			shims[i] = NULL;
+			/* the second sensor is optional */
+			if (i && ret == -ENODEV)
+				break;
+			goto err;
+		}
+		n_shims++;
+	}
+
+	for (i = 0; i < n_shims; i++) {
+		ret = shim_fill_attr(shims[i]);
+		if (ret)
+			goto err;
+	}
+
+	for (i = 0; i < n_shims; i++) {
+		ret = shim_register(shims[i]);
+		if (ret)
+			goto err_reg;
+		shim_log_bind(shims[i]);
+	}
+
+	return 0;
+
+err_reg:
+	while (i--)
+		shim_free(shims[i], true), shims[i] = NULL;
+err:
+	for (i = 0; i < n_shims; i++)
+		if (shims[i])
+			shim_free(shims[i], false), shims[i] = NULL;
+	n_shims = 0;
 
 	return ret;
 }
 
 static void __exit shim_module_exit(void)
 {
-	struct v4l2_shim *s = shim;
+	unsigned int i;
 
-#ifdef SHIM_FOREIGN_SENSOR
-	tx_isp_foreign_sensor_unregister(&s->sensor.sd);
-#else
-	tx_isp_foreign_subdev_unregister(s->core.client);
-#endif
-	tx_isp_subdev_deinit(&s->sensor.sd);
-	tx_isp_sinfo_driver_del(&s->name_drv);
-	shim_core_unbind(&s->core);
-	kfree(s);
+	for (i = n_shims; i--;)
+		shim_free(shims[i], true);
 }
 
 module_init(shim_module_init);

@@ -350,7 +350,7 @@ static int __init shim_module_init(void)
 	if (!s)
 		return -ENOMEM;
 
-	ret = shim_core_bind(&s->core, i2c_adapter_nr, i2c_addr);
+	ret = shim_core_bind(&s->core, i2c_adapter_nr, i2c_addr, NULL);
 	if (ret)
 		goto err_free;
 

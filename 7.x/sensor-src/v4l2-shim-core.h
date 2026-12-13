@@ -34,6 +34,9 @@
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
 
+/* The sensor driver's button that starts the frame sync of a master (os02n10) */
+#define SHIM_CID_FRAME_SYNC_START	(V4L2_CID_USER_BASE | 0x1f00)
+
 #define SHIM_MAX_GAINS			512
 #define SHIM_GAIN_SWEEP_STEPS_PER_OCTAVE 64
 
@@ -49,6 +52,7 @@ struct shim_core {
 	struct v4l2_ctrl *hflip;	/* optional */
 	struct v4l2_ctrl *vflip;	/* optional */
 	struct v4l2_ctrl *pixel_rate;
+	struct v4l2_ctrl *fsync_start;	/* optional: the master of a synchronised pair */
 
 	struct v4l2_fwnode_endpoint ep;
 
@@ -72,6 +76,9 @@ struct shim_core {
 struct shim_match {
 	int adapter_nr;		/* -1: any */
 	unsigned short addr;	/* 0: any */
+	struct i2c_client *skip; /* a client an earlier instance has */
+	struct device *found;	/* the best candidate so far, referenced */
+	u32 found_id;		/* its endpoint id */
 };
 
 static bool shim_has_endpoint(struct device *dev)
@@ -86,23 +93,56 @@ static bool shim_has_endpoint(struct device *dev)
 	return !!h;
 }
 
+/* The slot the board gives the sensor: the reg of its endpoint, 0 when it has none */
+static u32 shim_endpoint_id(struct device *dev)
+{
+	struct fwnode_handle *h;
+	u32 id = 0;
+
+	h = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0,
+					    FWNODE_GRAPH_ENDPOINT_NEXT |
+					    FWNODE_GRAPH_DEVICE_DISABLED);
+	if (h)
+		fwnode_property_read_u32(h, "reg", &id);
+	fwnode_handle_put(h);
+
+	return id;
+}
+
 /*
  * The client to bind: the one at adapter_nr/addr, and where either is left
- * open the first that the device tree gives a sensor endpoint.
+ * open the first that the device tree gives a sensor endpoint, in the order
+ * of the endpoints' reg (then of the I2C buses): the ISP's first sensor
+ * belongs to the board, not to the numbering of its buses. skip is the
+ * client of an instance that is already bound.
  */
-static int shim_client_match(struct device *dev, const void *data)
+static int shim_client_match(struct device *dev, void *data)
 {
-	const struct shim_match *m = data;
+	struct shim_match *m = data;
 	struct i2c_client *c = i2c_verify_client(dev);
+	struct i2c_client *best;
+	u32 id;
 
-	if (!c)
+	if (!c || c == m->skip)
 		return 0;
 	if (m->adapter_nr >= 0 && c->adapter->nr != m->adapter_nr)
 		return 0;
-	if (m->addr)
-		return c->addr == m->addr;
+	if (m->addr ? c->addr != m->addr : !shim_has_endpoint(dev))
+		return 0;
 
-	return shim_has_endpoint(dev);
+	id = shim_endpoint_id(dev);
+	best = m->found ? i2c_verify_client(m->found) : NULL;
+	if (best && (m->found_id < id ||
+		     (m->found_id == id &&
+		      (best->adapter->nr < c->adapter->nr ||
+		       (best->adapter->nr == c->adapter->nr && best->addr <= c->addr)))))
+		return 0;
+	if (m->found)
+		put_device(m->found);
+	m->found = get_device(dev);
+	m->found_id = id;
+
+	return 0;
 }
 
 /*
@@ -259,15 +299,17 @@ static int shim_core_s_stream(struct shim_core *c, int enable)
  * or parallel, as the node says), read the format and the gain steps. On
  * success the client's device reference and its driver module are held.
  */
-static int shim_core_bind(struct shim_core *c, int adapter_nr, unsigned short addr)
+static int shim_core_bind(struct shim_core *c, int adapter_nr, unsigned short addr,
+			  struct i2c_client *skip)
 {
-	struct shim_match m = { adapter_nr, addr };
+	struct shim_match m = { adapter_nr, addr, skip };
 	struct v4l2_ctrl_handler *hdl;
 	struct fwnode_handle *h;
 	struct device *dev;
 	int ret;
 
-	dev = bus_find_device(&i2c_bus_type, NULL, &m, shim_client_match);
+	bus_for_each_dev(&i2c_bus_type, NULL, &m, shim_client_match);
+	dev = m.found;
 	if (!dev) {
 		pr_err("sensor_v4l2: no V4L2 sensor client on i2c-%d (addr 0x%x) in the device tree\n",
 		       adapter_nr, addr);
@@ -298,6 +340,7 @@ static int shim_core_bind(struct shim_core *c, int adapter_nr, unsigned short ad
 	c->hflip = v4l2_ctrl_find(hdl, V4L2_CID_HFLIP);
 	c->vflip = v4l2_ctrl_find(hdl, V4L2_CID_VFLIP);
 	c->pixel_rate = v4l2_ctrl_find(hdl, V4L2_CID_PIXEL_RATE);
+	c->fsync_start = v4l2_ctrl_find(hdl, SHIM_CID_FRAME_SYNC_START);
 	if (!c->exposure || !c->gain || !c->hblank || !c->vblank || !c->pixel_rate) {
 		pr_err("sensor_v4l2: %s lacks a control the ISP needs\n", dev_name(dev));
 		ret = -ENODEV;
