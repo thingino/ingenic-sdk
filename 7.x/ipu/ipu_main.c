@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Ingenic IPU (jz_ipu_v13) for mainline 7.x: T10, T20, T21, T23, T30, T31.
+ * Ingenic IPU (jz_ipu_v13) for mainline 7.x: T10, T20, T21, T23, T30, T31, T40, T41.
  *
  * libimp draws its PIC and COVER OSD regions with the IPU, one synchronous
  * job per ioctl on /dev/ipu. Ported from the vendor 3.10 drivers; the ioctl
@@ -37,10 +37,10 @@ module_param(check_addr, bool, 0444);
 MODULE_PARM_DESC(check_addr, "reject jobs whose buffers lie outside rmem (default Y)");
 
 /*
- * old_fmt: the T10, T20 and T30 vendor drivers program IPU_D_FMT with the
- * older bit layout (input format in bits 0-3, output format from bit 19,
- * NV12 background jobs write 2); the T21, T23 and T31 ones with the newer
- * one.
+ * old_fmt: the T10, T20, T30, T40 and T41 vendor drivers program IPU_D_FMT
+ * with the older bit layout (input format in bits 0-3, output format from
+ * bit 19, NV12 background jobs write 2); the T21, T23 and T31 ones with the
+ * newer one.
  */
 struct ipu_soc {
 	bool old_fmt;
@@ -83,6 +83,8 @@ static const struct of_device_id ipu_of_match[] = {
 	{ .compatible = "ingenic,t23-ipu", .data = &soc_new },
 	{ .compatible = "ingenic,t30-ipu", .data = &soc_old },
 	{ .compatible = "ingenic,t31-ipu", .data = &soc_new },
+	{ .compatible = "ingenic,t40-ipu", .data = &soc_old },
+	{ .compatible = "ingenic,t41-ipu", .data = &soc_old },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, ipu_of_match);
@@ -889,4 +891,4 @@ static void __exit ipu_exit(void)
 module_init(ipu_init);
 module_exit(ipu_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Ingenic IPU (OSD) driver, T10 to T31");
+MODULE_DESCRIPTION("Ingenic IPU (OSD) driver, T10 to T31, T40, T41");

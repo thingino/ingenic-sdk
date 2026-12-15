@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: GPL-2.0
-# ipu-t41.ko: /dev/ipu (libimp OSD) and /dev/dbox (libimp's draw-box) on the
-# T41's IPU v13 and draw-box blocks, from the vendor 4.4.94 kernel
-# (drivers/video/ingenic_ipu). The ioctl structures are the 4.4.94 ones the
-# T41 libimp was built against; the T32 driver next door has a later layout.
-ccflags-y += -I$(src) -I$(src)/../../rmem -Wno-error
-
-ipu-$(SOC_FAMILY)-objs := ingenic_ipu_v13.o ingenic_drawbox.o
-obj-m += ipu-$(SOC_FAMILY).o
