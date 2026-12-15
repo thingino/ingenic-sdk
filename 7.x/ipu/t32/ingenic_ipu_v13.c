@@ -1011,6 +1011,24 @@ err_cmd:
 	return ret;
 }
 
+/* the lock is held across ioctls, so neither side may wait behind ipu->mutex */
+static int ipu_buf_lock(struct jz_ipu *ipu)
+{
+	long ret;
+
+	ret = wait_for_completion_interruptible_timeout(&ipu->done_buf, msecs_to_jiffies(2000));
+	if (ret < 0) {
+		printk("ipu: done_buf wait_for_completion_interruptible_timeout err %ld\n", ret);
+		return ret;
+	}
+	if (ret == 0) {
+		printk("ipu: done_buf wait_for_completion_interruptible_timeout timeout\n");
+		ipu_dump_info(ipu);
+		return -1;
+	}
+	return 0;
+}
+
 static long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
 	int ret = 0;
@@ -1031,6 +1049,13 @@ static long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		return -EFAULT;
 	}
 
+	if (cmd == IOCTL_IPU_BUF_LOCK)
+		return ipu_buf_lock(ipu);
+	if (cmd == IOCTL_IPU_BUF_UNLOCK) {
+		complete(&ipu->done_buf);
+		return 0;
+	}
+
 	mutex_lock(&ipu->mutex);
 
 	switch (cmd) {
@@ -1048,21 +1073,6 @@ static long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			if (ret) {
 				printk("ipu: error ipu start ret = %d\n", ret);
 			}
-			break;
-		case IOCTL_IPU_BUF_LOCK:
-			ret = wait_for_completion_interruptible_timeout(&ipu->done_buf, msecs_to_jiffies(2000));
-			if (ret < 0) {
-				printk("ipu: done_buf wait_for_completion_interruptible_timeout err %d\n", ret);
-			} else if (ret == 0 ) {
-				printk("ipu: done_buf wait_for_completion_interruptible_timeout timeout %d\n", ret);
-				ret = -1;
-				ipu_dump_info(ipu);
-			} else {
-				ret = 0;
-			}
-			break;
-		case IOCTL_IPU_BUF_UNLOCK:
-			complete(&ipu->done_buf);
 			break;
 		case IOCTL_IPU_BUF_FLUSH_CACHE:
 			{
