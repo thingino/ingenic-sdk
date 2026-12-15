@@ -11,7 +11,6 @@
  * sboot        resolution      fps       interface             mode
  *   0          2560*1440       25        mipi_2lane           linear    AISP
  */
-#define DEBUG
 
 #include <linux/init.h>
 #include <linux/module.h>
@@ -576,6 +575,8 @@ static int os04d10_init(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
 	sensor_set_attr(sd, wsize);
 	sensor->video.state = TX_ISP_MODULE_INIT;
 	ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
+	if (ret)
+		ISP_ERROR("sync sensor attr failed: %d\n", ret);
 	sensor->priv = wsize;
 
 	return 0;
@@ -746,6 +747,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd)
 		break;
 	default:
 		ISP_ERROR("Have no this Setting Source!!!\n");
+		return -EINVAL;
 	}
 
 	switch(info->video_interface){
@@ -777,6 +779,8 @@ static int sensor_attr_check(struct tx_isp_subdev *sd)
 	case 0:
                 if (((rate / 1000) % 24000) != 0) {
                         ret = clk_set_parent(sclka, clk_get(NULL, SEN_TCLK));
+                        if (ret)
+                                pr_err("set sclka parent failed: %d\n", ret);
                         sclka = private_devm_clk_get(&client->dev, SEN_TCLK);
                         if (IS_ERR(sclka)) {
                                 pr_err("get sclka failed\n");
@@ -810,7 +814,9 @@ static int os04d10_g_chip_ident(struct tx_isp_subdev *sd,
 	unsigned int ident = 0;
 	int ret = ISP_SUCCESS;
 
-	sensor_attr_check(sd);
+	ret = sensor_attr_check(sd);
+	if (ret)
+		return ret;
 	if(reset_gpio != -1){
 		ret = private_gpio_request(reset_gpio,"os04d10_reset");
 		if(!ret){
@@ -904,6 +910,8 @@ static int os04d10_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, 
 	default:
 		break;
 	}
+	if (ret)
+		ISP_ERROR("ioctl 0x%x failed: %ld\n", cmd, ret);
 
 	return 0;
 }
@@ -980,7 +988,6 @@ struct platform_device sensor_platform_device = {
 static int os04d10_probe(struct i2c_client *client)
 {
 	struct tx_isp_subdev *sd;
-	struct tx_isp_video_in *video;
 	struct tx_isp_sensor *sensor;
 
 	sensor = (struct tx_isp_sensor *)kzalloc(sizeof(*sensor), GFP_KERNEL);
@@ -991,7 +998,6 @@ static int os04d10_probe(struct i2c_client *client)
 	memset(sensor, 0 ,sizeof(*sensor));
 
 	sd = &sensor->sd;
-	video = &sensor->video;
 	sensor->dev = &client->dev;
 	os04d10_attr.expo_fs = 1;
 	sensor->video.shvflip = 1;
