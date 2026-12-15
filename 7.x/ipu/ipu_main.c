@@ -25,6 +25,7 @@
 #include <linux/soc/ingenic/rmem.h>
 #include <linux/uaccess.h>
 
+#include "dbox.h"
 #include "ipu_ioctl.h"
 #include "ipu_regs.h"
 #include "rmem_cache.h"
@@ -826,8 +827,10 @@ static struct platform_driver ipu_driver = {
  * made here from the same node, with the node attached so the clocks and the
  * interrupt come from the DT.
  */
-static int ipu_create_twin(struct device_node *np)
+int ingenic_create_twin(struct device_node *np, const char *name,
+			struct platform_device **pdev)
 {
+	struct platform_device *twin;
 	struct resource res;
 	int ret;
 
@@ -835,22 +838,22 @@ static int ipu_create_twin(struct device_node *np)
 	if (ret)
 		return ret;
 
-	ipu_twin = platform_device_alloc("jz-ipu", 0);
-	if (!ipu_twin)
+	twin = platform_device_alloc(name, 0);
+	if (!twin)
 		return -ENOMEM;
-	ret = platform_device_add_resources(ipu_twin, &res, 1);
+	ret = platform_device_add_resources(twin, &res, 1);
 	if (ret)
 		goto err;
-	device_set_node(&ipu_twin->dev, of_fwnode_handle(of_node_get(np)));
-	ipu_twin->dev.coherent_dma_mask = DMA_BIT_MASK(32);
-	ipu_twin->dev.dma_mask = &ipu_twin->dev.coherent_dma_mask;
-	ret = platform_device_add(ipu_twin);
+	device_set_node(&twin->dev, of_fwnode_handle(of_node_get(np)));
+	twin->dev.coherent_dma_mask = DMA_BIT_MASK(32);
+	twin->dev.dma_mask = &twin->dev.coherent_dma_mask;
+	ret = platform_device_add(twin);
 	if (ret)
 		goto err;
+	*pdev = twin;
 	return 0;
 err:
-	platform_device_put(ipu_twin);
-	ipu_twin = NULL;
+	platform_device_put(twin);
 	return ret;
 }
 
@@ -865,7 +868,7 @@ static int __init ipu_init(void)
 		return -ENODEV;
 	}
 	if (!of_device_is_available(np)) {
-		ret = ipu_create_twin(np);
+		ret = ingenic_create_twin(np, "jz-ipu", &ipu_twin);
 		if (ret) {
 			of_node_put(np);
 			return ret;
@@ -874,7 +877,20 @@ static int __init ipu_init(void)
 	of_node_put(np);
 
 	ret = platform_driver_register(&ipu_driver);
-	if (ret && ipu_twin) {
+	if (ret)
+		goto err_twin;
+
+#ifdef IPU_WITH_DBOX
+	ret = dbox_register();
+	if (ret) {
+		platform_driver_unregister(&ipu_driver);
+		goto err_twin;
+	}
+#endif
+	return 0;
+
+err_twin:
+	if (ipu_twin) {
 		platform_device_unregister(ipu_twin);
 		ipu_twin = NULL;
 	}
@@ -883,6 +899,9 @@ static int __init ipu_init(void)
 
 static void __exit ipu_exit(void)
 {
+#ifdef IPU_WITH_DBOX
+	dbox_unregister();
+#endif
 	platform_driver_unregister(&ipu_driver);
 	if (ipu_twin)
 		platform_device_unregister(ipu_twin);
@@ -891,4 +910,4 @@ static void __exit ipu_exit(void)
 module_init(ipu_init);
 module_exit(ipu_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Ingenic IPU (OSD) driver, T10 to T31, T40, T41");
+MODULE_DESCRIPTION("Ingenic IPU (OSD) and draw-box driver, T10 to T31, T40, T41");

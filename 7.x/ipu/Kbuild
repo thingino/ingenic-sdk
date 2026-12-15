@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
 # IPU (libimp OSD, /dev/ipu), one driver for all 7.x SoCs. The T31 module
-# keeps its original name ipu.ko; the others are ipu-<soc>.ko.
+# keeps its original name ipu.ko; the others are ipu-<soc>.ko. The T40 and
+# T41 also carry the draw-box block (/dev/dbox) in the same module.
 ccflags-y += -I$(src)/../rmem
 
 ipu_mod := $(if $(filter t31,$(SOC_FAMILY)),ipu,ipu-$(SOC_FAMILY))
 $(ipu_mod)-objs := ipu_main.o
+ifneq ($(filter t40 t41,$(SOC_FAMILY)),)
+ccflags-y += -DIPU_WITH_DBOX
+$(ipu_mod)-objs += dbox.o
+endif
 obj-m += $(ipu_mod).o
