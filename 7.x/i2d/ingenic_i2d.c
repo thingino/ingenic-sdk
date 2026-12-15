@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * Ingenic I2D (rotate, mirror, flip) for libimp, /dev/i2d: the vendor T40
- * and T41 4.4.94 driver (drivers/video/ingenic_i2d) on Linux 7.x.
+ * and T41 4.4.94 driver (drivers/video/ingenic_i2d) on Linux 7.x, and the T32
+ * and T33 one (the block is the same, at 0x13030000).
  *
  * Copyright (c) 2015 Ingenic Semiconductor Co., Ltd.
  *
- * The two vendor releases differ in their ioctl argument: the T41 one adds
- * the strides and the height alignment, which its libimp computes for NV12;
- * the T40 driver derives the NV12 strides itself and aligns to 16 lines.
+ * The vendor releases differ in their ioctl argument: the T41 and T32 ones
+ * add the strides and the height alignment, which their libimp computes for
+ * NV12; the T40 driver derives the NV12 strides itself and aligns to 16
+ * lines. The T32 libimp also gives the chroma plane of the output.
  */
 
 #include <linux/module.h>
@@ -33,6 +35,7 @@
 struct i2d_variant {
 	size_t param_size;	/* bytes of struct i2d_param libimp passes */
 	bool user_strides;	/* NV12 strides and h_align come from libimp */
+	bool user_dst_uv;	/* the output chroma address comes from libimp */
 };
 
 struct jz_i2d {
@@ -208,6 +211,9 @@ static int i2d_reg_set(struct jz_i2d *i2d, const struct i2d_param *ip)
 		dst_uv = ip->dst_addr_y + dst_y_strid * round_up_to(srch, h_align);
 		i2d_set(i2d, I2D_IMG_MODE, I2D_FLIP);
 	}
+
+	if (i2d->variant->user_dst_uv)
+		dst_uv = ip->dst_addr_uv;
 
 	i2d_wr(i2d, I2D_SRC_ADDR_Y, ip->src_addr_y);
 	i2d_wr(i2d, I2D_SRC_ADDR_UV,
@@ -442,9 +448,17 @@ static const struct i2d_variant i2d_t41 = {
 	.user_strides = true,
 };
 
+static const struct i2d_variant i2d_t32 = {
+	.param_size = sizeof(struct i2d_param),
+	.user_strides = true,
+	.user_dst_uv = true,
+};
+
 static const struct of_device_id ingenic_i2d_dt_match[] = {
 	{ .compatible = "ingenic,t40-i2d", .data = &i2d_t40 },
 	{ .compatible = "ingenic,t41-i2d", .data = &i2d_t41 },
+	{ .compatible = "ingenic,t32-i2d", .data = &i2d_t32 },
+	{ .compatible = "ingenic,t33-i2d", .data = &i2d_t32 },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, ingenic_i2d_dt_match);

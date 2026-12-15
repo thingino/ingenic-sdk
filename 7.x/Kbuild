@@ -30,7 +30,7 @@
 #                          kernel's SADC driver
 #   CONFIG_INGENIC_MPSYS   mpsys_driver.ko (t32 t33 t40 t41), libimp's
 #                          /dev/mpsys_data for multi-process use
-#   CONFIG_INGENIC_I2D     i2d.ko (t40 t41), /dev/i2d rotate/mirror/flip
+#   CONFIG_INGENIC_I2D     i2d.ko (t32 t33 t40 t41), /dev/i2d rotate/mirror/flip
 
 soc := $(SOC_FAMILY)
 ifeq ($(filter t10 t20 t21 t23 t30 t31 t32 t32pro cw080 t33 t40 t41 a1,$(soc)),)
@@ -69,7 +69,7 @@ CONFIG_INGENIC_RMEM          ?= y
 CONFIG_INGENIC_LOGGER        ?= y
 CONFIG_INGENIC_ADC_AUX       ?= $(if $(is_a1),n,$(if $(CONFIG_IIO),y,n))
 CONFIG_INGENIC_MPSYS         ?= $(if $(is_t32)$(is_t33)$(is_t40)$(is_t41),y,n)
-CONFIG_INGENIC_I2D           ?= $(if $(is_t40)$(is_t41),y,n)
+CONFIG_INGENIC_I2D           ?= $(if $(is_t32)$(is_t33)$(is_t40)$(is_t41),y,n)
 
 $(info ingenic-sdk: soc=$(soc) kernel=7.x)
 

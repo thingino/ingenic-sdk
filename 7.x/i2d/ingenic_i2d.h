@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Registers and ioctl interface of the Ingenic I2D, from the vendor T40/T41
- * 4.4.94 driver.
+ * Registers and ioctl interface of the Ingenic I2D, from the vendor
+ * T32, T33, T40 and T41 4.4.94 drivers.
  */
 #ifndef __INGENIC_I2D_H__
 #define __INGENIC_I2D_H__
