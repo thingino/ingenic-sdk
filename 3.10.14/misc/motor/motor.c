@@ -419,6 +419,18 @@ static irqreturn_t jz_timer_interrupt(int irq, void *dev_id)
 			complete(&mdev->stop_completion);
 		}
 
+		/*
+		 * Both motors are released: stop the step timer until the next
+		 * move instead of taking this interrupt at the step rate while
+		 * idle. Every path that sets a motor moving starts the timer
+		 * again under slock, after setting the state.
+		 */
+#ifdef CONFIG_SOC_T40
+		ingenic_tcu_counter_stop(mdev->tcu);
+#else
+		jz_tcu_disable_counter(mdev->tcu);
+#endif
+
 		return IRQ_HANDLED;
 	}
 
@@ -540,15 +552,16 @@ static long motor_ops_move(struct motor_device *mdev, int x, int y)
 	motors[TILT_MOTOR].state = MOTOR_OPS_NORMAL;
 	motors[TILT_MOTOR].move_dir = y_dir;
 
-	spin_unlock_irqrestore(&mdev->slock, flags);
-
-	mutex_unlock(&mdev->dev_mutex);
-
+	/* start the step timer with the state set: the step IRQ stops it when idle */
 #ifdef CONFIG_SOC_T40
 	ingenic_tcu_counter_begin(mdev->tcu);
 #else
 	jz_tcu_enable_counter(mdev->tcu);
 #endif
+
+	spin_unlock_irqrestore(&mdev->slock, flags);
+
+	mutex_unlock(&mdev->dev_mutex);
 
 	return 0;
 }
@@ -652,14 +665,14 @@ static long motor_ops_cruise(struct motor_device *mdev)
 	motors[PAN_MOTOR].state = MOTOR_OPS_CRUISE;
 	motors[TILT_MOTOR].state = MOTOR_OPS_CRUISE;
 
-	spin_unlock_irqrestore(&mdev->slock, flags);
-	mutex_unlock(&mdev->dev_mutex);
-
 #ifdef CONFIG_SOC_T40
 	ingenic_tcu_counter_begin(mdev->tcu);
 #else
 	jz_tcu_enable_counter(mdev->tcu);
 #endif
+
+	spin_unlock_irqrestore(&mdev->slock, flags);
+	mutex_unlock(&mdev->dev_mutex);
 
 	return 0;
 }
@@ -745,13 +758,13 @@ static long motor_ops_reset(struct motor_device *mdev, struct motor_reset_data *
 		mdev->cur_move.times = 0;
 		mdev->dev_state = MOTOR_OPS_RESET;
 
-		spin_unlock_irqrestore(&mdev->slock, flags);
-		mutex_unlock(&mdev->dev_mutex);
 #ifdef CONFIG_SOC_T40
 		ingenic_tcu_counter_begin(mdev->tcu);
 #else
 		jz_tcu_enable_counter(mdev->tcu);
 #endif
+		spin_unlock_irqrestore(&mdev->slock, flags);
+		mutex_unlock(&mdev->dev_mutex);
 
 		for (index = 0; index < NUMBER_OF_MOTORS; index++) {
 			do {
