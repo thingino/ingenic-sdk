@@ -312,7 +312,8 @@ static void motor_move_step(struct motor_device *mdev, int index)
 		step = motor->cur_steps % 8;
 		step = step < 0 ? step + 8 : step;
 
-	        value = (step_8[step] ^ 0xff);
+		/* step_8 is active-high (1 = coil on): only active-low drivers invert it */
+		value = step_8[step] ^ (invert_gpio_dir ? 0xff : 0x00);
 
 		motor_set_direction(mdev, (index == PAN_MOTOR) ? MOTOR_MOVE_RIGHT_UP : MOTOR_MOVE_LEFT_DOWN);
 
