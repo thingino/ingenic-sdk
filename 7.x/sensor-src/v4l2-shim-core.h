@@ -56,7 +56,9 @@ struct shim_core {
 
 	struct v4l2_fwnode_endpoint ep;
 
+	unsigned int gain_db;	/* 0: the gain control is linear Q10; else its unit in 0.01 dB */
 	unsigned int n_gains;
+	u32 gain_raw[SHIM_MAX_GAINS];
 	u32 gain_q10[SHIM_MAX_GAINS];
 	u32 gain_log2[SHIM_MAX_GAINS];
 
@@ -156,6 +158,25 @@ static int shim_core_discover_gains(struct shim_core *c)
 	u32 last = 0;
 	unsigned int i;
 
+	if (c->gain_db) {
+		/* a control in dB steps: every value is a step, 6.02 dB an octave */
+		s32 raw;
+
+		for (raw = g->minimum; raw <= g->maximum && c->n_gains < SHIM_MAX_GAINS; raw++) {
+			u32 q10 = shim_exp2_q10(div_u64((u64)(raw - g->minimum) * c->gain_db * 65536000ULL,
+							602060));
+
+			if (q10 == last)
+				continue;
+			c->gain_raw[c->n_gains] = raw;
+			c->gain_q10[c->n_gains] = q10;
+			c->gain_log2[c->n_gains] = shim_log2_q16(q10);
+			c->n_gains++;
+			last = q10;
+		}
+		return c->n_gains ? 0 : -ENODEV;
+	}
+
 	for (i = 0; c->n_gains < SHIM_MAX_GAINS; i++) {
 		u32 req = shim_exp2_q10(i * (65536 / SHIM_GAIN_SWEEP_STEPS_PER_OCTAVE));
 		u32 got;
@@ -165,6 +186,7 @@ static int shim_core_discover_gains(struct shim_core *c)
 			return -EIO;
 		got = v4l2_ctrl_g_ctrl(g);
 		if (got != last) {
+			c->gain_raw[c->n_gains] = got;
 			c->gain_q10[c->n_gains] = got;
 			c->gain_log2[c->n_gains] = shim_log2_q16(got);
 			c->n_gains++;
@@ -230,7 +252,7 @@ static void shim_core_refresh(struct shim_core *c)
 
 static int shim_core_set_gain(struct shim_core *c, unsigned int token)
 {
-	return v4l2_ctrl_s_ctrl(c->gain, c->gain_q10[min(token, c->n_gains - 1)]);
+	return v4l2_ctrl_s_ctrl(c->gain, c->gain_raw[min(token, c->n_gains - 1)]);
 }
 
 /* The vendor "expo" word: exposure lines in the low 16 bits, gain token above */

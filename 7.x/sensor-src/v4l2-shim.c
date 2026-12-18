@@ -209,6 +209,10 @@ static int i2c_addr;
 module_param(i2c_addr, int, 0444);
 MODULE_PARM_DESC(i2c_addr, "i2c address of the V4L2 sensor (default: the first client with a sensor endpoint)");
 
+static uint gain_db;
+module_param(gain_db, uint, 0444);
+MODULE_PARM_DESC(gain_db, "Unit of the sensor's gain control in 0.01 dB (default 0: linear Q10)");
+
 static uint chip_id;
 module_param(chip_id, uint, 0444);
 MODULE_PARM_DESC(chip_id, "Chip id reported to libimp (informational)");
@@ -1010,6 +1014,7 @@ static int __init shim_module_init(void)
 			goto err;
 		}
 		s->idx = i;
+		s->core.gain_db = gain_db;
 		shims[i] = s;
 		ret = shim_core_bind(&s->core, i ? -1 : i2c_adapter_nr, i ? 0 : i2c_addr,
 				     i ? shims[0]->core.client : NULL);
