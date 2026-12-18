@@ -248,6 +248,10 @@ static int stream_at_init;
 module_param(stream_at_init, int, 0444);
 MODULE_PARM_DESC(stream_at_init, "Start the sensor's stream when the ISP initialises it, not when it starts the stream");
 
+static bool mipi_sony;
+module_param(mipi_sony, bool, 0444);
+MODULE_PARM_DESC(mipi_sony, "Use the CSI PHY mode the vendor drivers of Sony sensors name SONY_MODE");
+
 static int mipi_clk;
 module_param(mipi_clk, int, 0444);
 MODULE_PARM_DESC(mipi_clk, "MIPI clock in Mbit/s for the CSI PHY (0: 2 x link frequency)");
@@ -822,7 +826,7 @@ static int shim_fill_bus(struct v4l2_shim *s)
 	attr->mipi.clk = mipi_clk ?: div_u64(ep->link_frequencies[0] * 2, HZ_PER_MHZ);
 	attr->mipi.lans = ep->bus.mipi_csi2.num_data_lanes;
 #if defined(SHIM_MIPI_SC) || defined(SHIM_SOC_T30)
-	attr->mipi.mode = SENSOR_MIPI_OTHER_MODE;
+	attr->mipi.mode = mipi_sony ? SENSOR_MIPI_SONY_MODE : SENSOR_MIPI_OTHER_MODE;
 #endif
 #ifdef SHIM_MIPI_SC
 	attr->data_type = TX_SENSOR_DATA_TYPE_LINEAR;
