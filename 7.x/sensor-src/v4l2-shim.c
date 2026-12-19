@@ -248,6 +248,10 @@ static int stream_at_init;
 module_param(stream_at_init, int, 0444);
 MODULE_PARM_DESC(stream_at_init, "Start the sensor's stream when the ISP initialises it, not when it starts the stream");
 
+static uint mbus_code;
+module_param(mbus_code, uint, 0444);
+MODULE_PARM_DESC(mbus_code, "Ask the sensor driver for this media bus code (default: its own)");
+
 static bool mipi_sony;
 module_param(mipi_sony, bool, 0444);
 MODULE_PARM_DESC(mipi_sony, "Use the CSI PHY mode the vendor drivers of Sony sensors name SONY_MODE");
@@ -844,7 +848,8 @@ static int shim_fill_bus(struct v4l2_shim *s)
 #endif
 #ifdef SHIM_ITEMS
 	attr->mipi.index = 0;
-	attr->mipi.mipi_sc.data_type_value = RAW10;
+	attr->mipi.mipi_sc.data_type_value = attr->mipi.mipi_sc.sensor_csi_fmt == TX_SENSOR_RAW12 ? RAW12 :
+					     attr->mipi.mipi_sc.sensor_csi_fmt == TX_SENSOR_RAW8 ? RAW8 : RAW10;
 #endif
 
 	return 0;
@@ -1019,6 +1024,7 @@ static int __init shim_module_init(void)
 		}
 		s->idx = i;
 		s->core.gain_db = gain_db;
+		s->core.force_code = mbus_code;
 		shims[i] = s;
 		ret = shim_core_bind(&s->core, i ? -1 : i2c_adapter_nr, i ? 0 : i2c_addr,
 				     i ? shims[0]->core.client : NULL);

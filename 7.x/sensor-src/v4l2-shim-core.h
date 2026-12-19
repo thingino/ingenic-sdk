@@ -56,6 +56,7 @@ struct shim_core {
 
 	struct v4l2_fwnode_endpoint ep;
 
+	u32 force_code;		/* 0, or the bus code to ask the driver for before reading the format */
 	unsigned int gain_db;	/* 0: the gain control is linear Q10; else its unit in 0.01 dB */
 	unsigned int n_gains;
 	u32 gain_raw[SHIM_MAX_GAINS];
@@ -216,6 +217,19 @@ static int shim_core_read_format(struct shim_core *c)
 {
 	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
 	int ret;
+
+	if (c->force_code && c->vsd->ops->pad && c->vsd->ops->pad->set_fmt) {
+		struct v4l2_subdev_state *st = v4l2_subdev_lock_and_get_active_state(c->vsd);
+
+		if (st) {
+			v4l2_subdev_call_state_active(c->vsd, pad, get_fmt, &fmt);
+			fmt.format.code = c->force_code;
+			c->vsd->ops->pad->set_fmt(c->vsd, NULL, st, &fmt);
+			v4l2_subdev_unlock_state(st);
+		}
+		memset(&fmt, 0, sizeof(fmt));
+		fmt.which = V4L2_SUBDEV_FORMAT_ACTIVE;
+	}
 
 	ret = v4l2_subdev_call_state_active(c->vsd, pad, get_fmt, &fmt);
 	if (ret)
