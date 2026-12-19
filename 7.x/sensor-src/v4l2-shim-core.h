@@ -222,7 +222,8 @@ static int shim_core_read_format(struct shim_core *c)
 		struct v4l2_subdev_state *st = v4l2_subdev_lock_and_get_active_state(c->vsd);
 
 		if (st) {
-			v4l2_subdev_call_state_active(c->vsd, pad, get_fmt, &fmt);
+			/* the state lock is held: read the format from the state itself */
+			fmt.format = *v4l2_subdev_state_get_format(st, 0);
 			fmt.format.code = c->force_code;
 			c->vsd->ops->pad->set_fmt(c->vsd, NULL, st, &fmt);
 			v4l2_subdev_unlock_state(st);
