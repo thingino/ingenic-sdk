@@ -226,9 +226,14 @@ static int reg_addr_bits = SHIM_DEF_ADDR_BITS;
 module_param(reg_addr_bits, int, 0444);
 MODULE_PARM_DESC(reg_addr_bits, "Register address width of the sensor, 8 or 16 (reported to the firmware)");
 
+/* the T40 and T41 vendor modules default to 1, and their tx-isp refuses a flip request without it */
+#ifdef SHIM_XB2
+static int shvflip = 1;
+#else
 static int shvflip;
+#endif
 module_param(shvflip, int, 0444);
-MODULE_PARM_DESC(shvflip, "Sensor is mounted flipped: 1 tells the ISP to compensate");
+MODULE_PARM_DESC(shvflip, "Sensor HV flip: 1 enables the flip interface of the ISP (XB2: default 1)");
 
 static int apply_delay = 2;
 module_param(apply_delay, int, 0444);
