@@ -261,6 +261,10 @@ static bool mipi_sony;
 module_param(mipi_sony, bool, 0444);
 MODULE_PARM_DESC(mipi_sony, "Use the CSI PHY mode the vendor drivers of Sony sensors name SONY_MODE");
 
+static uint mipi_ob;
+module_param(mipi_ob, uint, 0444);
+MODULE_PARM_DESC(mipi_ob, "Optical black lines the sensor sends before the active ones: the CSI frame is that much taller and the ISP crops them");
+
 static int mipi_clk;
 module_param(mipi_clk, int, 0444);
 MODULE_PARM_DESC(mipi_clk, "MIPI clock in Mbit/s for the CSI PHY (0: 2 x link frequency)");
@@ -849,7 +853,8 @@ static int shim_fill_bus(struct v4l2_shim *s)
 	attr->mipi.mipi_sc.sensor_frame_mode = TX_SENSOR_DEFAULT_FRAME_MODE;
 	attr->mipi.mipi_sc.sensor_mode = TX_SENSOR_DEFAULT_MODE;
 	attr->mipi.image_twidth = c->width;
-	attr->mipi.image_theight = c->height;
+	attr->mipi.image_theight = c->height + mipi_ob;
+	attr->mipi.mipi_sc.mipi_crop_start0y = mipi_ob;
 #endif
 #ifdef SHIM_ITEMS
 	attr->mipi.index = 0;
