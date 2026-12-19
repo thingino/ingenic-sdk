@@ -1211,20 +1211,25 @@ void t41_cdev_init_44(struct cdev *cdev, const void *fops44)
  */
 void t41_cdev_del_44(struct cdev *cdev)
 {
+	struct t41_cdev_twin *dead = NULL;
 	int i;
-	bool live = false;
 
 	mutex_lock(&t41_twin_lock);
 	for (i = 0; i < T41_MAX_TWINS; i++) {
 		if (t41_cdev_twins[i] && t41_cdev_twins[i]->cdev == cdev) {
-			kfree(t41_cdev_twins[i]);
+			dead = t41_cdev_twins[i];
 			t41_cdev_twins[i] = NULL;
-			live = true;
 		}
 	}
 	mutex_unlock(&t41_twin_lock);
-	if (live)
-		cdev_del(cdev);
+	if (!dead)
+		return;
+	/*
+	 * An open() racing the delete reads cdev->ops, which points into the
+	 * twin: it may be freed only once the cdev is out of the map.
+	 */
+	cdev_del(cdev);
+	kfree(dead);
 }
 
 /*
