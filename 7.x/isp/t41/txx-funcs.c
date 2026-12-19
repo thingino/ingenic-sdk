@@ -116,6 +116,8 @@ void t41_alloc_free_all(void)
 	void *p;
 
 	xa_for_each(&t41_allocs, idx, p) {
+		if (t41_pool_give(p))
+			continue;
 		if (is_vmalloc_addr(p))
 			vfree(p);
 		else
@@ -124,10 +126,98 @@ void t41_alloc_free_all(void)
 	xa_destroy(&t41_allocs);
 }
 
+/*
+ * The firmware does not check what kmalloc() returns, and hands some of
+ * what it gets to the ISP by physical address (the 128 KiB statistics
+ * buffer of the AWB init), so a request cannot be moved to vmalloc. Two
+ * requests of more than a page, the 62796 byte parameter table and that
+ * buffer, are reserved when the module loads, when the pages the last
+ * unload freed are still contiguous, and handed out from there: on a 64 MB
+ * board a reload that asked for them at the start of the video found no
+ * contiguous pages and ended in a NULL dereference inside the firmware.
+ */
+static struct {
+	size_t size;
+	void *p;
+	bool used;
+} t41_pool[] = {
+	{ .size = 62796 },
+	{ .size = 131072 },
+};
+static DEFINE_SPINLOCK(t41_pool_lock);
+
+void t41_pool_init(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(t41_pool); i++) {
+		t41_pool[i].p = kmalloc(t41_pool[i].size, GFP_KERNEL | __GFP_NOWARN);
+		t41_pool[i].used = false;
+		pr_info("t41-isp: %zu byte block %s\n", t41_pool[i].size,
+			t41_pool[i].p ? "reserved" : "not available, asked for at use");
+	}
+}
+
+void t41_pool_exit(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(t41_pool); i++) {
+		kfree(t41_pool[i].p);
+		t41_pool[i].p = NULL;
+	}
+}
+
+static void *t41_pool_take(size_t s)
+{
+	void *p = NULL;
+	unsigned int i;
+
+	spin_lock(&t41_pool_lock);
+	for (i = 0; i < ARRAY_SIZE(t41_pool); i++) {
+		if (t41_pool[i].size == s && t41_pool[i].p && !t41_pool[i].used) {
+			t41_pool[i].used = true;
+			p = t41_pool[i].p;
+			break;
+		}
+	}
+	spin_unlock(&t41_pool_lock);
+
+	return p;
+}
+
+/* true when @p is a pool block: it goes back to the pool, not to kfree() */
+bool t41_pool_give(const void *p)
+{
+	bool ours = false;
+	unsigned int i;
+
+	spin_lock(&t41_pool_lock);
+	for (i = 0; i < ARRAY_SIZE(t41_pool); i++) {
+		if (p && t41_pool[i].p == p) {
+			t41_pool[i].used = false;
+			ours = true;
+			break;
+		}
+	}
+	spin_unlock(&t41_pool_lock);
+
+	return ours;
+}
+
 void *t41_priv_kmalloc(size_t s, gfp_t gfp)
 {
-	void *addr = t41_alloc_track(kmalloc(s, t41_gfp_from_44(gfp)));
+	gfp_t g = t41_gfp_from_44(gfp);
+	void *addr = t41_pool_take(s);
 
+	if (addr) {
+		pr_info_once("t41-isp: %zu byte request served from the reserved block\n", s);
+		if (g & __GFP_ZERO)
+			memset(addr, 0, s);
+	} else {
+		addr = kmalloc(s, g);
+	}
+	addr = t41_alloc_track(addr);
 	if (!addr)
 		pr_err("%s: kmalloc(%zu) failed\n", __func__, s);
 	return addr;

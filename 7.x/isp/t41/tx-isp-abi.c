@@ -518,6 +518,8 @@ void t41_kfree_44(const void *p)
 {
 	if (!t41_alloc_untrack(p))
 		return;
+	if (t41_pool_give(p))
+		return;
 	if (is_vmalloc_addr(p))
 		vfree(p);
 	else

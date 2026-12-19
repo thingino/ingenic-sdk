@@ -18,13 +18,18 @@ extern void tx_isp_exit(void);
 
 static int __init tx_isp_module_init(void)
 {
-	int ret = tx_isp_abi_init();
+	int ret;
 
-	if (ret)
+	t41_pool_init();
+	ret = tx_isp_abi_init();
+	if (ret) {
+		t41_pool_exit();
 		return ret;
+	}
 	ret = tx_isp_init();
 	if (ret) {
 		tx_isp_abi_exit();
+		t41_pool_exit();
 		return ret;
 	}
 	tx_isp_sinfo_init();
@@ -36,6 +41,7 @@ static void __exit tx_isp_module_exit(void)
 	tx_isp_sinfo_exit();
 	tx_isp_exit();
 	tx_isp_abi_exit();
+	t41_pool_exit();
 }
 
 module_init(tx_isp_module_init);
