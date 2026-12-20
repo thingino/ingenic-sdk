@@ -34,6 +34,7 @@ static void __exit tx_isp_module_exit(void)
 {
 	tx_isp_sinfo_exit();
 	tx_isp_exit();
+	t32_pool_drain();
 	tx_isp_abi_exit();
 }
 

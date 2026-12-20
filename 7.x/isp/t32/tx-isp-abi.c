@@ -1467,7 +1467,7 @@ void private_vfree(const void *addr)
 		kfree(addr);
 }
 void *private_kmalloc(size_t s, gfp_t gfp) { return t32_priv_kmalloc(s, gfp); }
-void private_kfree(void *p) { kfree(p); }
+void private_kfree(void *p) { t32_priv_kfree(p); }
 long private_copy_from_user(void *to, const void __user *from, long size)
 {
 	return copy_from_user(to, from, size);

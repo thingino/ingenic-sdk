@@ -116,6 +116,8 @@ bool t32_queue_work_44(struct work_struct *work);
 bool t32_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work);
 extern unsigned long t32_rmem_base, t32_rmem_size;
 void *t32_priv_kmalloc(size_t s, gfp_t gfp);
+void t32_priv_kfree(void *p);
+void t32_pool_drain(void);
 void t32_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
 			     enum dma_data_direction direction);
 struct net *t32_priv_get_init_net(void);

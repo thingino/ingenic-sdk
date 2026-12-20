@@ -47,13 +47,79 @@ unsigned long t32_jiffies_from_44(unsigned long j)
 	return DIV_ROUND_UP(j * HZ, 100);
 }
 
+/*
+ * The firmware kmalloc()s physically contiguous buffers of up to 256 KB on
+ * every stream start, programs their addresses into the ISP and ignores
+ * most failures. A raptor restart frees and reallocates them, and once
+ * memory is fragmented the second allocation fails and the firmware oopses.
+ * Large blocks are therefore parked on free and handed back to the next
+ * allocation of the same size class.
+ */
+#define T32_POOL_MIN	(2 * PAGE_SIZE)
+#define T32_POOL_SLOTS	16
+
+static void *t32_pool[T32_POOL_SLOTS];
+static DEFINE_SPINLOCK(t32_pool_lock);
+
 void *t32_priv_kmalloc(size_t s, gfp_t gfp)
 {
-	void *addr = kmalloc(s, t32_gfp(gfp));
+	gfp_t f = t32_gfp(gfp);
+	void *addr = NULL;
+	int i;
+
+	if (s >= T32_POOL_MIN) {
+		size_t cls = roundup_pow_of_two(s);
+
+		spin_lock(&t32_pool_lock);
+		for (i = 0; i < T32_POOL_SLOTS; i++) {
+			if (t32_pool[i] && ksize(t32_pool[i]) == cls) {
+				addr = t32_pool[i];
+				t32_pool[i] = NULL;
+				break;
+			}
+		}
+		spin_unlock(&t32_pool_lock);
+		if (addr) {
+			if (f & __GFP_ZERO)
+				memset(addr, 0, s);
+			return addr;
+		}
+		addr = kmalloc(s, f | __GFP_RETRY_MAYFAIL);
+	} else {
+		addr = kmalloc(s, f);
+	}
 
 	if (!addr)
 		pr_err("%s: kmalloc(%zu) failed\n", __func__, s);
 	return addr;
+}
+
+void t32_priv_kfree(void *p)
+{
+	int i;
+
+	if (p && ksize(p) >= T32_POOL_MIN) {
+		spin_lock(&t32_pool_lock);
+		for (i = 0; i < T32_POOL_SLOTS; i++) {
+			if (!t32_pool[i]) {
+				t32_pool[i] = p;
+				spin_unlock(&t32_pool_lock);
+				return;
+			}
+		}
+		spin_unlock(&t32_pool_lock);
+	}
+	kfree(p);
+}
+
+void t32_pool_drain(void)
+{
+	int i;
+
+	for (i = 0; i < T32_POOL_SLOTS; i++) {
+		kfree(t32_pool[i]);
+		t32_pool[i] = NULL;
+	}
 }
 
 /*
