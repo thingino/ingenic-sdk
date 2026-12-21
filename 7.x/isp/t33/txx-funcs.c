@@ -31,50 +31,16 @@
 #include "tx-isp-abi.h"
 
 /*
- * The firmware was built with 4.4 gfp bits: GFP_KERNEL was 0x24000c0
- * (__GFP_RECLAIM at 0x2400000, __GFP_IO, __GFP_FS), GFP_ATOMIC
- * __GFP_HIGH | __GFP_ATOMIC (0x80000) | __GFP_KSWAPD_RECLAIM. The bit values
- * moved on 7.x, so rebuild the mask.
+ * The firmware is the vendor's 5.x build: its masks use 7.x's bit layout
+ * (GFP_KERNEL is 0xcc0) except for 0x200, the __GFP_ATOMIC bit of GFP_ATOMIC
+ * (0xa20) that later kernels dropped. Translating them as 4.4 masks kept
+ * only __GFP_IO | __GFP_FS: no reclaim, no compaction.
  */
-#define G44_DMA		0x01u
-#define G44_HIGHMEM	0x02u
-#define G44_MOVABLE	0x08u
-#define G44_HIGH	0x20u
-#define G44_IO		0x40u
-#define G44_FS		0x80u
-#define G44_NOWARN	0x200u
-#define G44_NORETRY	0x1000u
-#define G44_ZERO	0x8000u
-#define G44_DIRECT_RECLAIM	0x400000u
-#define G44_KSWAPD_RECLAIM	0x2000000u
+#define GFP_5X_ATOMIC	0x200u
 
-static gfp_t t33_gfp_from_44(gfp_t old)
+static gfp_t t33_gfp(gfp_t gfp)
 {
-	gfp_t new = 0;
-
-	if (old & G44_DMA)
-		new |= __GFP_DMA;
-	if (old & G44_HIGHMEM)
-		new |= __GFP_HIGHMEM;
-	if (old & G44_MOVABLE)
-		new |= __GFP_MOVABLE;
-	if (old & G44_DIRECT_RECLAIM)
-		new |= __GFP_DIRECT_RECLAIM;
-	if (old & G44_KSWAPD_RECLAIM)
-		new |= __GFP_KSWAPD_RECLAIM;
-	if (old & G44_HIGH)
-		new |= __GFP_HIGH;
-	if (old & G44_IO)
-		new |= __GFP_IO;
-	if (old & G44_FS)
-		new |= __GFP_FS;
-	if (old & G44_NOWARN)
-		new |= __GFP_NOWARN;
-	if (old & G44_NORETRY)
-		new |= __GFP_NORETRY;
-	if (old & G44_ZERO)
-		new |= __GFP_ZERO;
-	return new;
+	return gfp & __GFP_BITS_MASK & ~GFP_5X_ATOMIC;
 }
 
 unsigned long t33_jiffies_from_44(unsigned long j)
@@ -84,7 +50,7 @@ unsigned long t33_jiffies_from_44(unsigned long j)
 
 void *t33_priv_kmalloc(size_t s, gfp_t gfp)
 {
-	void *addr = kmalloc(s, t33_gfp_from_44(gfp));
+	void *addr = kmalloc(s, t33_gfp(gfp));
 
 	if (!addr)
 		pr_err("%s: kmalloc(%zu) failed\n", __func__, s);
@@ -107,7 +73,7 @@ void *t33_kmalloc_caches[14] = {
 
 void *t33_kmem_cache_alloc_44(void *cache, gfp_t gfp)
 {
-	return kmalloc((unsigned long)cache, t33_gfp_from_44(gfp));
+	return kmalloc((unsigned long)cache, t33_gfp(gfp));
 }
 
 /* targets of the objcopy --redefine-sym rewrites in the Kbuild */
