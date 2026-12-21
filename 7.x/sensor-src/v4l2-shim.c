@@ -265,6 +265,10 @@ static uint mipi_ob;
 module_param(mipi_ob, uint, 0444);
 MODULE_PARM_DESC(mipi_ob, "Optical black lines the sensor sends before the active ones: the CSI frame is that much taller and the ISP crops them");
 
+static bool mipi_settle_adapt = true;
+module_param(mipi_settle_adapt, bool, 0444);
+MODULE_PARM_DESC(mipi_settle_adapt, "Let the CSI PHY measure the sensor's HS settle time (the vendor drivers of some sensors, the SOI ones among them, turn it off)");
+
 static int mipi_clk;
 module_param(mipi_clk, int, 0444);
 MODULE_PARM_DESC(mipi_clk, "MIPI clock in Mbit/s for the CSI PHY (0: 2 x link frequency)");
@@ -847,7 +851,7 @@ static int shim_fill_bus(struct v4l2_shim *s)
 	attr->mipi.settle_time_apative_en = 0;
 	attr->expo_fs = 1;
 #else
-	attr->mipi.settle_time_apative_en = 1;
+	attr->mipi.settle_time_apative_en = mipi_settle_adapt;
 #endif
 	attr->mipi.mipi_sc.sensor_csi_fmt = shim_csi_fmt(c->code);
 	attr->mipi.mipi_sc.sensor_frame_mode = TX_SENSOR_DEFAULT_FRAME_MODE;
