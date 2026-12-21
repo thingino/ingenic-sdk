@@ -37,9 +37,11 @@
  * buffers failed on a restart once memory was fragmented, which the
  * firmware does not survive.
  */
+#define GFP_5X_ATOMIC	0x200u
+
 static gfp_t t32_gfp(gfp_t gfp)
 {
-	return gfp & __GFP_BITS_MASK;
+	return gfp & __GFP_BITS_MASK & ~GFP_5X_ATOMIC;
 }
 
 unsigned long t32_jiffies_from_44(unsigned long j)
