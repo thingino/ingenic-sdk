@@ -207,6 +207,20 @@ static int ipu_osd_bytes(u32 fmt, u32 w, u32 h, u64 *len)
 	return 0;
 }
 
+/* the IPU writes one row more than the picture */
+static u64 ipu_csc_out_bytes(const struct ipu_param *ip)
+{
+	u64 bg = (u64)ip->bg_w * ip->bg_h, len = bg + ip->bg_w;
+
+	switch (ip->out_fmt) {
+	case HAL_PIXEL_FORMAT_NV12:
+	case HAL_PIXEL_FORMAT_NV21:
+		return len + bg / 2;
+	default:
+		return len + 3 * bg;
+	}
+}
+
 /*
  * The IPU is a bus master fed with physical addresses from userspace, so
  * every buffer has to lie in rmem (where libimp allocates all of them) or in
@@ -224,20 +238,10 @@ static int ipu_check_param(struct jz_ipu *ipu, const struct ipu_param *ip)
 
 	if (!ipu_range_ok(ipu, ip->bg_buf_p, bg + bg / 2))
 		return -EINVAL;
-	if (ip->cmd & IPU_CMD_CSC) {
-		/* the output goes to osd[0].buf_p; the IPU writes one row more */
-		len = bg + ip->bg_w;
-		switch (ip->out_fmt) {
-		case HAL_PIXEL_FORMAT_NV12:
-		case HAL_PIXEL_FORMAT_NV21:
-			len += bg / 2;
-			break;
-		default:
-			len += 3 * bg;
-		}
-		if (!ipu_range_ok(ipu, ip->osd[0].buf_p, len))
-			return -EINVAL;
-	}
+	/* the output goes to osd[0].buf_p */
+	if ((ip->cmd & IPU_CMD_CSC) &&
+	    !ipu_range_ok(ipu, ip->osd[0].buf_p, ipu_csc_out_bytes(ip)))
+		return -EINVAL;
 	for (i = 0; i < 4; i++) {
 		const struct ipu_osd_ch *ch = &ip->osd[i];
 
@@ -541,6 +545,31 @@ static int ipu_set_osd_ch(struct jz_ipu *ipu, const struct ipu_param *ip, int n)
 	return 0;
 }
 
+/*
+ * libimp wants a 1 MiB flush in front of every job, whatever the job reads,
+ * and one behind a conversion so that the CPU sees the output. The job names
+ * all of that, so it is synced here and the flush ioctl does nothing. An OSD
+ * job writes the frame in place, which the CPU has not touched yet.
+ */
+static void ipu_sync_for_device(const struct ipu_param *ip)
+{
+	u64 bg = (u64)ip->bg_w * ip->bg_h, len;
+	int i;
+
+	if (ip->cmd & IPU_CMD_CSC) {
+		rmem_cache_sync_phys(ip->bg_buf_p, bg + bg / 2, DMA_TO_DEVICE);
+		rmem_cache_sync_phys(ip->osd[0].buf_p, ipu_csc_out_bytes(ip),
+				     DMA_FROM_DEVICE);
+	}
+	for (i = 0; i < 4; i++) {
+		const struct ipu_osd_ch *ch = &ip->osd[i];
+
+		if ((ip->cmd & (IPU_CMD_OSD0 << i)) && ch->buf_p &&
+		    !ipu_osd_bytes(ch->fmt, ch->src_w, ch->src_h, &len))
+			rmem_cache_sync_phys(ch->buf_p, len, DMA_TO_DEVICE);
+	}
+}
+
 static int ipu_start(struct jz_ipu *ipu, const struct ipu_param *ip)
 {
 	long left;
@@ -600,6 +629,8 @@ static int ipu_start(struct jz_ipu *ipu, const struct ipu_param *ip)
 			ipu_wr(ipu, IPU_OSD_PARA(i), 0);
 	}
 
+	ipu_sync_for_device(ip);
+
 	/* a late interrupt of a timed-out job must not complete this one */
 	reinit_completion(&ipu->done_ipu);
 	ipu_clr(ipu, IPU_STATUS, IPU_OUT_END);
@@ -609,37 +640,17 @@ static int ipu_start(struct jz_ipu *ipu, const struct ipu_param *ip)
 
 	left = wait_for_completion_interruptible_timeout(&ipu->done_ipu,
 				msecs_to_jiffies(IPU_JOB_TIMEOUT_MS));
-	if (left > 0)
+	if (left > 0) {
+		if (ip->cmd & IPU_CMD_CSC)
+			rmem_cache_sync_phys(ip->osd[0].buf_p, ipu_csc_out_bytes(ip),
+					     DMA_FROM_DEVICE);
 		return 0;
+	}
 	ipu_clr(ipu, IPU_GLB_CTRL, IPU_IRQ_EN);
 	if (left < 0)
 		return left;
 	dev_err(ipu->dev, "job timed out, status 0x%08x\n", ipu_rd(ipu, IPU_STATUS));
 	return -ETIMEDOUT;
-}
-
-/*
- * IOCTL_IPU_BUF_FLUSH_CACHE: the vendor driver called dma_cache_sync()
- * (writeback+invalidate) on the address: a user address inside libimp's
- * /dev/rmem mapping (see rmem_cache.h) or the driver's own buffer by its
- * kernel address (vaddr_alloc), which is coherent here and needs nothing.
- */
-static int ipu_flush(struct jz_ipu *ipu, const struct ipu_flush_cache_para *fc)
-{
-	unsigned long base = (unsigned long)ipu->pbuf;
-	int ret;
-
-	if (trace)
-		dev_info(ipu->dev, "flush %08x+%x\n", fc->addr, fc->size);
-	if (ipu->pbuf && fc->addr >= base && fc->addr - base < IPU_BUF_SIZE &&
-	    fc->size <= IPU_BUF_SIZE - (fc->addr - base))
-		return 0;
-	ret = rmem_cache_sync_user(fc->addr, fc->size, DMA_BIDIRECTIONAL);
-	if (ret)
-		dev_warn_ratelimited(ipu->dev,
-				     "flush %08x+%x: neither the IPU buffer nor a user mapping (%d)\n",
-				     fc->addr, fc->size, ret);
-	return ret;
 }
 
 static long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
@@ -699,13 +710,9 @@ static long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	case IOCTL_IPU_BUF_UNLOCK:
 		complete(&ipu->done_buf);
 		return 0;
-	case IOCTL_IPU_BUF_FLUSH_CACHE: {
-		struct ipu_flush_cache_para fc;
-
-		if (copy_from_user(&fc, uarg, sizeof(fc)))
-			return -EFAULT;
-		return ipu_flush(ipu, &fc);
-	}
+	case IOCTL_IPU_BUF_FLUSH_CACHE:
+		/* see ipu_sync_for_device() */
+		return 0;
 	default:
 		dev_err_ratelimited(ipu->dev, "invalid command 0x%08x\n", cmd);
 		return -EINVAL;
