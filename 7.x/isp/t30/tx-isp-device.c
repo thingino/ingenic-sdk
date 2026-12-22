@@ -15,6 +15,7 @@
 #include <linux/io.h>
 /*#include <linux/list.h>*/
 #include <linux/slab.h>
+#include <linux/mutex.h>
 #include <linux/i2c.h>
 #include <linux/delay.h>
 #include <linux/gpio.h>
@@ -33,6 +34,12 @@
 extern struct platform_device tx_isp_platform_device;
 #define TX_ISP_DRIVER_VERSION "H20190725b"
 static struct tx_isp_device* globe_ispdev = NULL;
+
+/*
+ * Covers open, release and the sensor ioctls: the last close sleeps while it
+ * empties the sensor list.
+ */
+static DEFINE_MUTEX(tx_isp_open_lock);
 
 static int private_cpm_reset(unsigned int addr, unsigned int bit)
 {
@@ -662,10 +669,14 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 			ret = tx_isp_sensor_set_input(module, arg);
 			break;
 		case VIDIOC_REGISTER_SENSOR:
+			mutex_lock(&tx_isp_open_lock);
 			ret = tx_isp_sensor_register_sensor(module, arg);
+			mutex_unlock(&tx_isp_open_lock);
 			break;
 		case VIDIOC_RELEASE_SENSOR:
+			mutex_lock(&tx_isp_open_lock);
 			ret = tx_isp_sensor_release_sensor(module, arg);
+			mutex_unlock(&tx_isp_open_lock);
 			break;
 		case VIDIOC_STREAMON:
 			ret = tx_isp_video_s_stream(module, 1);
@@ -697,36 +708,45 @@ static long tx_isp_unlocked_ioctl(struct file *filp, unsigned int cmd, unsigned 
 	return ret;
 }
 
+/* Slake the submodules in the slots before end, last one first */
+static void tx_isp_slake_submods(struct tx_isp_module *module, int end)
+{
+	while (--end >= 0) {
+		if (module->submods[end])
+			tx_isp_subdev_call(module_to_subdev(module->submods[end]),
+					   internal, slake_module);
+	}
+}
+
 static int tx_isp_open(struct inode *inode, struct file *file)
 {
 	struct miscdevice *dev = file->private_data;
 	struct tx_isp_module *module = miscdev_to_module(dev);
 	struct tx_isp_device *ispdev = module_to_ispdev(module);
-	struct tx_isp_module *submod = NULL;
 	struct tx_isp_subdev *subdev = NULL;
 	int index = 0;
 	int ret = 0;
 
-	if(ispdev->refcnt){
-		ispdev->refcnt++;
-		return 0;
-	}
+	mutex_lock(&tx_isp_open_lock);
+	if (ispdev->refcnt)
+		goto opened;
 
-	/*printk("## %s %d ##\n",__func__,__LINE__);	*/
 	ispdev->active_link = -1;
-	for(index = 0; index < TX_ISP_ENTITY_ENUM_MAX_DEPTH; index++){
-		submod = module->submods[index];
-		if(submod){
-			subdev = module_to_subdev(submod);
-			ret = tx_isp_subdev_call(subdev, internal, activate_module);
-			if(ret && ret != -ENOIOCTLCMD)
-				break;
-	/*printk("## %s %d name = %s ret = %d ops = %p ##\n",__func__,__LINE__, submod->name, ret, subdev->ops);	*/
+	for (index = 0; index < TX_ISP_ENTITY_ENUM_MAX_DEPTH; index++) {
+		if (!module->submods[index])
+			continue;
+		subdev = module_to_subdev(module->submods[index]);
+		ret = tx_isp_subdev_call(subdev, internal, activate_module);
+		if (ret && ret != -ENOIOCTLCMD) {
+			tx_isp_slake_submods(module, index);
+			goto unlock;
 		}
 	}
-	if(ret == -ENOIOCTLCMD)
-		return 0;
-
+	ret = 0;
+opened:
+	ispdev->refcnt++;
+unlock:
+	mutex_unlock(&tx_isp_open_lock);
 	return ret;
 }
 
@@ -735,30 +755,15 @@ static int tx_isp_release(struct inode *inode, struct file *file)
 	struct miscdevice *dev = file->private_data;
 	struct tx_isp_module *module = miscdev_to_module(dev);
 	struct tx_isp_device *ispdev = module_to_ispdev(module);
-	struct tx_isp_module *submod = NULL;
-	struct tx_isp_subdev *subdev = NULL;
-	int ret = 0;
-	int index = 0;
-	if(ispdev->refcnt){
-		ispdev->refcnt--;
-		return 0;
+
+	mutex_lock(&tx_isp_open_lock);
+	if (!--ispdev->refcnt) {
+		tx_isp_slake_submods(module, TX_ISP_ENTITY_ENUM_MAX_DEPTH);
+		if (ispdev->active_link >= 0)
+			tx_isp_video_link_destroy(module, 0);
 	}
-
-	for(index = TX_ISP_ENTITY_ENUM_MAX_DEPTH - 1; index >= 0; index--){
-		submod = module->submods[index];
-		if(submod){
-			subdev = module_to_subdev(submod);
-			ret = tx_isp_subdev_call(subdev, internal, slake_module);
-			if(ret && ret != -ENOIOCTLCMD)
-				break;
-		}
-	}
-	ret = ret == -ENOIOCTLCMD ? 0 : ret;
-
-	if(!ret && ispdev->active_link >= 0)
-		tx_isp_video_link_destroy(module, 0);
-
-	return ret;
+	mutex_unlock(&tx_isp_open_lock);
+	return 0;
 }
 
 /**********************************   new  ********************************************/
