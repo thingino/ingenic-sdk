@@ -235,7 +235,7 @@ static const struct {
 	{ "isp-w02", "ingenic,t33-isp", "vic" },
 	{ "isp-ivdc", "ingenic,t33-ivdc", "ivdc" },
 	{ "isp-m1", "ingenic,t33-ldc", "ldc" },
-	{ "riscv", "ingenic,t33-riscv", "riscv" },
+	{ "riscv", "ingenic,t33-riscv", NULL },	/* one interrupt, unnamed */
 };
 
 static int t33_dt_irq(const char *devname)
@@ -250,7 +250,8 @@ static int t33_dt_irq(const char *devname)
 		np = of_find_compatible_node(NULL, NULL, t33_irq_map[i].compat);
 		if (!np)
 			return -ENODEV;
-		irq = of_irq_get_byname(np, t33_irq_map[i].irq_name);
+		irq = t33_irq_map[i].irq_name ?
+			of_irq_get_byname(np, t33_irq_map[i].irq_name) : of_irq_get(np, 0);
 		of_node_put(np);
 		break;
 	}
