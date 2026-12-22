@@ -872,6 +872,12 @@ static int priv_i2c_register_driver(struct module *owner, struct i2c_driver *drv
 	return i2c_register_driver(drv->driver.owner ?: owner, drv);
 }
 
+/*
+ * Stands in for the client the firmware cannot have: it reads the driver
+ * before it checks for NULL. It then finds no client data and fails.
+ */
+static u8 t23_no_client[T23_CLIENT44_SIZE] __aligned(4);
+
 static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 					      struct i2c_board_info const *info310)
 {
@@ -898,7 +904,7 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	if (!existing) {
 		real = i2c_new_client_device(adap, &info);
 		if (IS_ERR(real))
-			return NULL;
+			goto no_client;
 	}
 
 	tw = kzalloc(sizeof(*tw), GFP_KERNEL);
@@ -940,7 +946,9 @@ err_unregister:
 		put_device(&real->dev);
 	else
 		i2c_unregister_device(real);
-	return NULL;
+no_client:
+	BLOB(t23_no_client, T23_CLIENT44_DEV_DRIVER, void *) = &t23_no_driver;
+	return (struct i2c_client *)t23_no_client;
 }
 
 static void *priv_i2c_get_clientdata(const struct i2c_client *client)
@@ -948,6 +956,8 @@ static void *priv_i2c_get_clientdata(const struct i2c_client *client)
 	struct i2c_client *real = t23_i2c_real(client);
 	struct t23_foreign *fe = t23_foreign_of(real);
 
+	if ((u8 *)client == t23_no_client)
+		return NULL;
 	return fe ? (void *)fe->sd : i2c_get_clientdata(real);
 }
 
@@ -962,6 +972,8 @@ static void priv_i2c_unregister_device(struct i2c_client *client)
 	struct i2c_client *real = tw ? tw->real : client;
 	int i;
 
+	if ((u8 *)client == t23_no_client)
+		return;
 	if (tw) {
 		mutex_lock(&t23_twin_lock);
 		for (i = 0; i < T23_MAX_TWINS; i++)

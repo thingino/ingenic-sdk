@@ -717,6 +717,12 @@ static int priv_i2c_register_driver(struct module *owner, struct i2c_driver *drv
 	return i2c_register_driver(drv->driver.owner ?: owner, drv);
 }
 
+/*
+ * Stands in for the client the firmware cannot have: it reads the driver
+ * before it checks for NULL. It then finds no client data and fails.
+ */
+static u8 t32_no_client[T32_CLIENT44_SIZE] __aligned(4);
+
 static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 					      struct i2c_board_info const *info310)
 {
@@ -744,7 +750,7 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 	if (!existing) {
 		real = i2c_new_client_device(adap, &info);
 		if (IS_ERR(real))
-			return NULL;
+			goto no_client;
 	}
 
 	tw = kzalloc(sizeof(*tw), GFP_KERNEL);
@@ -803,7 +809,9 @@ err_unregister:
 		put_device(&real->dev);
 	else
 		i2c_unregister_device(real);
-	return NULL;
+no_client:
+	BLOB(t32_no_client, T32_CLIENT44_DEV_DRIVER, void *) = &t32_no_driver;
+	return (struct i2c_client *)t32_no_client;
 }
 
 static void *priv_i2c_get_clientdata(const struct i2c_client *client)
@@ -811,6 +819,8 @@ static void *priv_i2c_get_clientdata(const struct i2c_client *client)
 	struct i2c_client *real = t32_i2c_real(client);
 	struct t32_foreign *fe = t32_foreign_of(real);
 
+	if ((u8 *)client == t32_no_client)
+		return NULL;
 	return fe ? (void *)fe->sd : i2c_get_clientdata(real);
 }
 
@@ -827,6 +837,8 @@ static void priv_i2c_unregister_device(struct i2c_client *client)
 	bool existing = false;
 	int i;
 
+	if ((u8 *)client == t32_no_client)
+		return;
 	if (tw) {
 		mutex_lock(&t32_twin_lock);
 		for (i = 0; i < T32_MAX_TWINS; i++)
