@@ -272,6 +272,37 @@ void fw_tx_isp_init(struct fw_fops *t)
 	t->fops.unlocked_ioctl = tx_isp_ioctl;
 }
 
+/* ---- /dev/framechanN -------------------------------------------------------- */
+
+#define TISP_FRAME_STREAMON	0xc0045457
+#define ISP_MSCA_UPDATE		0xf0010
+
+int system_reg_write(unsigned int reg, unsigned int val);
+
+/*
+ * The scaler's size and ratio registers are double buffered: they take effect
+ * at the next frame start once the update bit is set. The firmware sets it
+ * after every other scaler change, but not after it started a channel.
+ */
+static void msca_update(void)
+{
+	system_reg_write(ISP_MSCA_UPDATE, 1);
+}
+
+static long frame_chan_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	long ret = fw_ioctl(file, cmd, arg);
+
+	if (!ret && cmd == TISP_FRAME_STREAMON)
+		msca_update();
+	return ret;
+}
+
+void fw_frame_chan_init(struct fw_fops *t)
+{
+	t->fops.unlocked_ioctl = frame_chan_ioctl;
+}
+
 /* ---- /proc ------------------------------------------------------------------ */
 
 struct fw_seq_ctx {

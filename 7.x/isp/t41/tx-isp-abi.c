@@ -1138,9 +1138,13 @@ static int priv_misc_register(struct miscdevice *misc44)
 		return -ENOMEM;
 	m->blob = misc44;
 	if (blob_fops) {
+		const char *name = BLOB(misc44, T41_MISC44_NAME, const char *);
+
 		fw_fops_init(&m->fw, blob_fops, misc44);
-		if (!strcmp(BLOB(misc44, T41_MISC44_NAME, const char *), "tx-isp"))
+		if (!strcmp(name, "tx-isp"))
 			fw_tx_isp_init(&m->fw);
+		else if (!strncmp(name, "framechan", 9))
+			fw_frame_chan_init(&m->fw);
 	}
 	m->twin.name = BLOB(misc44, T41_MISC44_NAME, const char *);
 	m->twin.fops = blob_fops ? &m->fw.fops : NULL;
