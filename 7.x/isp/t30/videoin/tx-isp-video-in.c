@@ -211,6 +211,23 @@ error:
 }
 
 
+/* A second registration would find the same client, and list its sensor twice */
+static bool tx_isp_sensor_registered(struct tx_isp_vin_device *vi,
+				     struct tx_isp_sensor_register_info *info)
+{
+	struct tx_isp_sensor *sensor;
+	bool found = false;
+
+	private_mutex_lock(&vi->mlock);
+	list_for_each_entry(sensor, &vi->sensors, list)
+		if (sensor->info.cbus_type == info->cbus_type &&
+		    sensor->info.i2c.i2c_adapter_id == info->i2c.i2c_adapter_id &&
+		    sensor->info.i2c.addr == info->i2c.addr)
+			found = true;
+	private_mutex_unlock(&vi->mlock);
+	return found;
+}
+
 static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *arg)
 {
 	struct tx_isp_vin_device *vi = !sd ? NULL : sd_to_vin_device(sd);
@@ -229,6 +246,11 @@ static long subdev_sensor_ops_register_sensor(struct tx_isp_subdev *sd, void *ar
 	if(info->cbus_type == TX_SENSOR_CONTROL_INTERFACE_I2C){
 		struct i2c_adapter *adapter;
 		struct i2c_board_info board_info;
+
+		if (tx_isp_sensor_registered(vi, info)) {
+			ISP_ERROR("a sensor at 0x%x is already registered\n", info->i2c.addr);
+			return -EBUSY;
+		}
 		adapter = private_i2c_get_adapter(info->i2c.i2c_adapter_id);
 		if (!adapter) {
 			ISP_ERROR("Failed to get I2C adapter %d, deferring probe\n",
