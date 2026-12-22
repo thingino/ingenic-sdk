@@ -198,12 +198,16 @@ static int fwc_sensor_desc(u8 *dev, unsigned long arg, unsigned int ev,
 			   const char *fn, int line)
 {
 	u32 buf[20];
+	int ret;
 
 	if (private_copy_from_user(buf, (void __user *)arg, 80)) {
 		COPY_FROM_ERR(fn, line);
 		return -EFAULT;
 	}
-	return fwc_sensor_ioctl_all(dev, ev, buf);
+	mutex_lock(&fwc_tx_isp_lock);
+	ret = fwc_sensor_ioctl_all(dev, ev, buf);
+	mutex_unlock(&fwc_tx_isp_lock);
+	return ret;
 }
 
 /*

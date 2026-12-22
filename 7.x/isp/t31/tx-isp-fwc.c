@@ -16,6 +16,7 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/fs.h>
+#include <linux/mutex.h>
 #include <linux/wait.h>
 #include <linux/sched/signal.h>
 #include <linux/uaccess.h>
@@ -95,52 +96,67 @@ static fw_sd_op fw_sd_internal(void *sd, int which)
 	return internal ? internal[which] : NULL;
 }
 
+/*
+ * The firmware counts only opens after a first one it never counts, so the
+ * first close slaked the modules under whoever else had the node open, and it
+ * takes no lock. This one also covers the sensor ioctls: the last close sleeps
+ * while it empties the sensor list.
+ */
+DEFINE_MUTEX(fwc_tx_isp_lock);
+
+/* Slake the subdevs in the slots before end */
+static void fwc_tx_isp_slake(u8 *dev, int end)
+{
+	int off;
+
+	for (off = ISPDEV_SUBDEV_FIRST; off < end; off += 4) {
+		void *sd = FW(dev, off, void *);
+		fw_sd_op slake = sd ? fw_sd_internal(sd, 1) : NULL;
+
+		if (slake)
+			slake(sd);
+	}
+}
+
 static int fwc_tx_isp_open(struct inode *inode, struct file *file)
 {
 	u8 *dev = file->private_data;
 	int off, ret = 0;
 
-	if (FW(dev, ISPDEV_OPEN_CNT, int)) {
-		FW(dev, ISPDEV_OPEN_CNT, int)++;
-		return 0;
-	}
+	mutex_lock(&fwc_tx_isp_lock);
+	if (FW(dev, ISPDEV_OPEN_CNT, int))
+		goto opened;
+
 	FW(dev, ISPDEV_LINK, int) = -1;
 	for (off = ISPDEV_SUBDEV_FIRST; off < ISPDEV_SUBDEV_END; off += 4) {
 		void *sd = FW(dev, off, void *);
-		fw_sd_op activate;
+		fw_sd_op activate = sd ? fw_sd_internal(sd, 0) : NULL;
 
-		if (!sd)
-			continue;
-		activate = fw_sd_internal(sd, 0);
-		ret = activate ? activate(sd) : FW_ENOIOCTLCMD;
-		if (ret && ret != FW_ENOIOCTLCMD)
-			return ret;
+		ret = activate ? activate(sd) : 0;
+		if (ret && ret != FW_ENOIOCTLCMD) {
+			fwc_tx_isp_slake(dev, off);
+			goto unlock;
+		}
 	}
-	return ret == FW_ENOIOCTLCMD ? 0 : ret;
+	ret = 0;
+opened:
+	FW(dev, ISPDEV_OPEN_CNT, int)++;
+unlock:
+	mutex_unlock(&fwc_tx_isp_lock);
+	return ret;
 }
 
 static int fwc_tx_isp_release(struct inode *inode, struct file *file)
 {
 	u8 *dev = file->private_data;
-	int off, ret = 0;
 
-	if (FW(dev, ISPDEV_OPEN_CNT, int)) {
-		FW(dev, ISPDEV_OPEN_CNT, int)--;
-		return 0;
+	mutex_lock(&fwc_tx_isp_lock);
+	if (!--FW(dev, ISPDEV_OPEN_CNT, int)) {
+		fwc_tx_isp_slake(dev, ISPDEV_SUBDEV_END);
+		if (FW(dev, ISPDEV_LINK, int) >= 0)
+			tx_isp_video_link_destroy(dev - 12);
 	}
-	for (off = ISPDEV_SUBDEV_FIRST; off < ISPDEV_SUBDEV_END; off += 4) {
-		void *sd = FW(dev, off, void *);
-		fw_sd_op slake;
-
-		if (!sd)
-			continue;
-		slake = fw_sd_internal(sd, 1);
-		ret = slake ? slake(sd) : FW_ENOIOCTLCMD;
-		if (ret && ret != FW_ENOIOCTLCMD)
-			return ret;
-	}
-	if (FW(dev, ISPDEV_LINK, int) >= 0)
-		tx_isp_video_link_destroy(dev - 12);
+	mutex_unlock(&fwc_tx_isp_lock);
 	return 0;
 }
 

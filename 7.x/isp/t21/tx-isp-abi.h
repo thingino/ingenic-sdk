@@ -6,6 +6,7 @@
 #include <linux/gfp.h>
 #include <linux/time64.h>
 #include <linux/dma-direction.h>
+#include <linux/mutex.h>
 
 struct cdev;
 struct device;
@@ -39,6 +40,7 @@ int tx_isp_sinfo_sensor_bind(struct tx_isp_subdev *sd, struct module *owner);
 void tx_isp_sinfo_sensor_unbind(struct tx_isp_subdev *sd, struct module *owner);
 
 int t21_fwc_install(void);
+extern struct mutex fwc_tx_isp_lock;
 
 /* tx-isp-fwc-fch.c */
 long fwc_frame_channel_unlocked_ioctl(struct file *file, unsigned int cmd, unsigned long arg);
