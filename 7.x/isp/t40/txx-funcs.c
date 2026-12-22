@@ -111,12 +111,97 @@ bool t40_alloc_untrack(const void *p)
 	return false;
 }
 
+/*
+ * The buffers the ISP writes its statistics to, for two inputs. The firmware
+ * frees them when an input is released and resets the ISP only at the last
+ * close, so the end of the frame it is in still goes to them. They stay here and
+ * the next start gets the same ones, each for what it was asked for before, by
+ * the place in the firmware that asks. No other request of the firmware has one
+ * of these sizes.
+ */
+static struct {
+	size_t size;
+	void *site;
+	void *p;
+	bool used;
+} t40_stats[] = {
+	{ 24576 }, { 24576 }, { 24576 }, { 24576 },	/* AE, WDR */
+	{ 131072 }, { 131072 },				/* AWB */
+	{ 16384 }, { 16384 }, { 16384 }, { 16384 },	/* ADR, AF */
+	{ 8192 }, { 8192 },				/* defog */
+};
+static DEFINE_SPINLOCK(t40_stats_lock);
+
+static void *t40_stats_take(size_t s, void *site)
+{
+	void *p = NULL;
+	unsigned int i;
+
+	spin_lock(&t40_stats_lock);
+	for (i = 0; i < ARRAY_SIZE(t40_stats) && !p; i++) {
+		if (t40_stats[i].p && !t40_stats[i].used && t40_stats[i].size == s &&
+		    t40_stats[i].site == site) {
+			t40_stats[i].used = true;
+			p = t40_stats[i].p;
+		}
+	}
+	spin_unlock(&t40_stats_lock);
+	return p;
+}
+
+/* a new one of that size is kept from now on */
+static void t40_stats_add(void *p, size_t s, void *site)
+{
+	unsigned int i;
+
+	spin_lock(&t40_stats_lock);
+	for (i = 0; i < ARRAY_SIZE(t40_stats); i++) {
+		if (t40_stats[i].size == s && !t40_stats[i].p) {
+			t40_stats[i].p = p;
+			t40_stats[i].site = site;
+			t40_stats[i].used = true;
+			break;
+		}
+	}
+	spin_unlock(&t40_stats_lock);
+}
+
+/* true when @p is one of them: it stays, no kfree() */
+bool t40_stats_give(const void *p)
+{
+	bool ours = false;
+	unsigned int i;
+
+	spin_lock(&t40_stats_lock);
+	for (i = 0; i < ARRAY_SIZE(t40_stats) && !ours; i++) {
+		if (p && t40_stats[i].p == p) {
+			t40_stats[i].used = false;
+			ours = true;
+		}
+	}
+	spin_unlock(&t40_stats_lock);
+	return ours;
+}
+
+/* at the module's end: the last close has reset the ISP */
+void t40_stats_free(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(t40_stats); i++) {
+		kfree(t40_stats[i].p);
+		t40_stats[i].p = NULL;
+	}
+}
+
 void t40_alloc_free_all(void)
 {
 	unsigned long idx;
 	void *p;
 
 	xa_for_each(&t40_allocs, idx, p) {
+		if (t40_stats_give(p))
+			continue;
 		if (is_vmalloc_addr(p))
 			vfree(p);
 		else
@@ -125,10 +210,20 @@ void t40_alloc_free_all(void)
 	xa_destroy(&t40_allocs);
 }
 
-void *t40_priv_kmalloc(size_t s, gfp_t gfp)
+void *t40_priv_kmalloc(size_t s, gfp_t gfp, void *site)
 {
-	void *addr = t40_alloc_track(kmalloc(s, t40_gfp_from_44(gfp)));
+	gfp_t g = t40_gfp_from_44(gfp);
+	void *addr = t40_stats_take(s, site);
 
+	if (addr) {
+		if (g & __GFP_ZERO)
+			memset(addr, 0, s);
+	} else {
+		addr = kmalloc(s, g);
+		if (addr)
+			t40_stats_add(addr, s, site);
+	}
+	addr = t40_alloc_track(addr);
 	if (!addr)
 		pr_err("%s: kmalloc(%zu) failed\n", __func__, s);
 	return addr;

@@ -547,6 +547,8 @@ void t40_kfree_44(const void *p)
 {
 	if (!t40_alloc_untrack(p))
 		return;
+	if (t40_stats_give(p))
+		return;
 	if (is_vmalloc_addr(p))
 		vfree(p);
 	else
@@ -1665,12 +1667,14 @@ void private_vfree(const void *addr)
 {
 	if (!t40_alloc_untrack(addr))
 		return;
+	if (t40_stats_give(addr))
+		return;
 	if (is_vmalloc_addr(addr))
 		vfree(addr);
 	else
 		kfree(addr);
 }
-void *private_kmalloc(size_t s, gfp_t gfp) { return t40_priv_kmalloc(s, gfp); }
+void *private_kmalloc(size_t s, gfp_t gfp) { return t40_priv_kmalloc(s, gfp, (void *)_RET_IP_); }
 void private_kfree(void *p) { t40_kfree_44(p); }
 long private_copy_from_user(void *to, const void __user *from, long size)
 {
@@ -1815,6 +1819,7 @@ void tx_isp_abi_exit(void)
 
 	t40_irq_track_free_all();
 	t40_alloc_free_all();
+	t40_stats_free();
 	{
 		unsigned long idx;
 		void *c;

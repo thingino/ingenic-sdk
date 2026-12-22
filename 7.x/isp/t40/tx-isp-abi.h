@@ -122,6 +122,8 @@ extern void *t40_dma_map_ops;
 void t40_kfree_44(const void *p);
 bool t40_alloc_untrack(const void *p);
 void t40_alloc_free_all(void);
+bool t40_stats_give(const void *p);
+void t40_stats_free(void);
 void *t40_alloc_track_ext(void *p);
 u32 t40___div64_32(u64 *n, u32 base);
 extern unsigned long t40_mips_io_port_base;
@@ -131,7 +133,7 @@ int t40_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *)
 bool t40_queue_work_44(struct work_struct *work);
 bool t40_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work);
 extern unsigned long t40_rmem_base, t40_rmem_size;
-void *t40_priv_kmalloc(size_t s, gfp_t gfp);
+void *t40_priv_kmalloc(size_t s, gfp_t gfp, void *site);
 void t40_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
 			     enum dma_data_direction direction);
 struct net *t40_priv_get_init_net(void);
