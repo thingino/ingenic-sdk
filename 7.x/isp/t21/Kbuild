@@ -2,7 +2,7 @@
 # tx-isp-t21.ko: the 3.10-built T21 ISP firmware (libt21-firmware.a, 1.0.33)
 # plus the adapter that lets it run on Linux 7.x.
 
-ccflags-y += -I$(src)/include -I$(src)
+ccflags-y += -I$(src)/include -I$(src) -I$(src)/../../rmem
 ccflags-y += -Wno-unused-function
 
 tx-isp-t21-objs := tx-isp-module.o tx-isp-debug.o tx-isp-abi.o txx-funcs.o \

@@ -2,7 +2,7 @@
 # tx-isp-t33.ko: the 5.15-built T33 ISP firmware (libPRJ008-firmware-515-540.a,
 # isp_20260618a) plus the adapter that lets it run on Linux 7.x.
 
-ccflags-y += -I$(src)/include -I$(src)
+ccflags-y += -I$(src)/include -I$(src) -I$(src)/../../rmem
 ccflags-y += -DCONFIG_KERNEL_5_15 -DCONFIG_SOC_PRJ008
 ccflags-y += -Wno-unused-function
 

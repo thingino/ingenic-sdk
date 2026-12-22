@@ -2,7 +2,7 @@
 # tx-isp-t31.ko: the 3.10-built T31 ISP firmware (libt31-firmware-540.a, 1.1.6)
 # plus the adapter that lets it run on Linux 7.x.
 
-ccflags-y += -I$(src)/include -I$(src)
+ccflags-y += -I$(src)/include -I$(src) -I$(src)/../../rmem
 ccflags-y += -Wno-unused-function
 
 tx-isp-t31-objs := tx-isp-module.o tx-isp-debug.o tx-isp-abi.o txx-funcs.o \

@@ -3,7 +3,7 @@
 # (libPRJ010-firmware.hex, isp_20260130a, built against Linux 4.4.94) plus the
 # adapter that lets it run on Linux 7.x.
 
-ccflags-y += -I$(src)/include -I$(src)
+ccflags-y += -I$(src)/include -I$(src) -I$(src)/../../rmem
 ccflags-y += -DCONFIG_KERNEL_4_4_94 -DCONFIG_SOC_PRJ010 -Wno-unused-function
 
 # the vendor toolchain sets an e_flags bit the mainline one does not know

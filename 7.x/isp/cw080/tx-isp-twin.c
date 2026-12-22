@@ -622,26 +622,16 @@ static void cw080_ivdc_free(struct device *dev, size_t size, void *vaddr,
 		dma_free_coherent(d, size, vaddr, handle);
 }
 
-static void cw080_ivdc_sync(struct device *dev, dma_addr_t addr, size_t size,
-			    enum dma_data_direction dir)
-{
-	struct device *d = cw080_any_dev();
-
-	if (d && pfn_valid(PHYS_PFN(addr)))
-		dma_sync_single_for_device(d, addr, size, dir);
-}
-
 /*
  * Members of 4.4 struct dma_map_ops. The firmware reads only
  * sync_single_for_device (slot 9, offset 36) through mips_dma_map_ops: NULL
- * device, physical address, DMA_FROM_DEVICE, on a queued buffer. Buffers
- * outside the kernel's memory (rmem) need no sync, pfn_valid() skips them.
+ * device, physical address, DMA_FROM_DEVICE, on a queued buffer.
  * alloc (0) and free (1) serve its inlined dma_alloc_coherent().
  */
 static void *cw080_dma_ops[10] = {
 	[0] = cw080_ivdc_alloc,
 	[1] = cw080_ivdc_free,
-	[9] = cw080_ivdc_sync,
+	[9] = cw080_dma_sync_single_for_device,
 };
 
 /* the firmware's mips_dma_map_ops, a pointer to the table */

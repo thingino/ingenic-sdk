@@ -4,7 +4,7 @@
 # archive for every vendor kernel) reaches the kernel only through that layer.
 # sdk/libt32pro-firmware.fw is the archive's members linked into one object.
 
-ccflags-y += -I$(src)/include -I$(src)/src
+ccflags-y += -I$(src)/include -I$(src)/src -I$(src)/../../rmem
 ccflags-y += -DCONFIG_SOC_PRJ009 -DCONFIG_KERNEL_5_15
 ccflags-y += -Wno-unused-function -Wno-missing-prototypes -Wno-missing-declarations
 

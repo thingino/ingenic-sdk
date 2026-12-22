@@ -2,7 +2,7 @@
 # tx-isp-t41.ko: the 4.4.94-built T41 ISP firmware (libt41-firmware.a, 1.2.6,
 # isp_20250915a) plus the adapter that lets it run on Linux 7.x.
 
-ccflags-y += -I$(src)/include -I$(src)
+ccflags-y += -I$(src)/include -I$(src) -I$(src)/../../rmem
 ccflags-y += -DCONFIG_KERNEL_4_4_94 -Wno-unused-function
 
 # the vendor toolchain sets an e_flags bit the mainline one does not know

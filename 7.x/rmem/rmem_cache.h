@@ -19,7 +19,7 @@
 #ifndef RMEM_CACHE_H
 #define RMEM_CACHE_H
 
-#include <linux/dma-direction.h>
+#include <linux/dma-mapping.h>
 #include <linux/mm.h>
 #include <linux/mmap_lock.h>
 #include <linux/sched.h>
@@ -189,6 +189,24 @@ static inline int rmem_cache_sync_phys(phys_addr_t pa, size_t len,
 	}
 	__sync();
 	return 0;
+}
+
+/*
+ * dma_sync_single_for_device() for video memory: rmem is either RAM (a CMA
+ * pool), which the DMA API handles, or carved out of it. The carve-out has no
+ * struct page, but rmem.ko maps it cached for libimp all the same.
+ */
+static inline void rmem_cache_sync_for_device(struct device *dev, phys_addr_t pa,
+					      size_t len,
+					      enum dma_data_direction dir)
+{
+	if (!pfn_valid(PHYS_PFN(pa))) {
+		/* rmem.ko maps it uncached if the L1 D-cache can alias */
+		if (rmem_cache_supported())
+			rmem_cache_sync_phys(pa, len, dir);
+	} else if (dev) {
+		dma_sync_single_for_device(dev, pa, len, dir);
+	}
 }
 
 static inline bool rmem_cache_vma_uncached(struct vm_area_struct *vma)

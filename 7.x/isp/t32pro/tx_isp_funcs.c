@@ -70,6 +70,7 @@
 
 #include "lib_base_sensor.h"
 #include "tx_isp_fs.h"
+#include <rmem_cache.h>
 
 extern struct platform_device tx_isp_platform_device;
 extern void kernel_mxu_begin_partial(unsigned int num_regs);
@@ -1237,20 +1238,12 @@ void private_frame_channel_misc_deregister(int chn, char *name)
 }
 
 /*
- * dma_cache_sync() is gone on 7.x. Sync what lies in the kernel's RAM through
- * the DMA API, page by page for vmalloc buffers; the reserved media memory has
- * no struct page and is reached uncached.
+ * dma_cache_sync() is gone on 7.x. Page by page for vmalloc buffers. Frame
+ * buffers lie in rmem, which libimp maps cached.
  */
 static void tx_isp_sync_phys(phys_addr_t paddr, size_t size, enum dma_data_direction dir)
 {
-	struct device *d = &tx_isp_platform_device.dev;
-
-	if (!pfn_valid(PHYS_PFN(paddr)))
-		return;
-	if (dir == DMA_FROM_DEVICE)
-		dma_sync_single_for_cpu(d, paddr, size, dir);
-	else
-		dma_sync_single_for_device(d, paddr, size, dir);
+	rmem_cache_sync_for_device(&tx_isp_platform_device.dev, paddr, size, dir);
 }
 
 void private_dma_cache_sync(struct device *dev, void *vaddr, size_t size, enum dma_data_direction direction)

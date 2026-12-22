@@ -30,6 +30,7 @@
 #include <net/netlink.h>
 #include <net/sock.h>
 
+#include <rmem_cache.h>
 #include <txx-funcs.h>
 #include <tx-isp-debug.h>
 #include "tx-isp-abi.h"
@@ -310,18 +311,14 @@ void t31_priv_getrawmonotonic(struct timespec *ts)
 /*
  * ---- dma -------------------------------------------------------------------
  *
- * dma_cache_sync() is gone. The ISP memory the firmware syncs sits outside
- * the kernel's RAM (ispmem=, rmem=) and is mostly touched through KSEG1;
- * the DMA API needs a struct page, so only RAM gets the sync.
+ * dma_cache_sync() is gone. What the firmware syncs is its own buffers in the
+ * kernel's RAM and, when one is queued, a frame buffer in rmem, which libimp
+ * maps cached.
  */
 static void t31_sync(struct device *dev, phys_addr_t paddr, size_t size,
 		     enum dma_data_direction dir)
 {
-	struct device *d = t31_any_dev();
-
-	if (!d || !pfn_valid(PHYS_PFN(paddr)))
-		return;
-	dma_sync_single_for_device(d, paddr, size, dir);
+	rmem_cache_sync_for_device(t31_any_dev(), paddr, size, dir);
 }
 
 void t31_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
