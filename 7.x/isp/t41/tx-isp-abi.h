@@ -52,6 +52,7 @@ struct fw_fops {
 	void *blob;
 };
 void fw_fops_init(struct fw_fops *t, const void *f44, void *blob);
+void fw_tx_isp_init(struct fw_fops *t);
 struct proc_dir_entry *t41_proc_create_data(const char *name, umode_t mode,
 					    struct proc_dir_entry *parent,
 					    const void *f44, void *data);

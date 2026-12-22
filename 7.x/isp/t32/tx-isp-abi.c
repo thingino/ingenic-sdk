@@ -1050,8 +1050,11 @@ static int priv_misc_register(struct miscdevice *misc44)
 	if (!m)
 		return -ENOMEM;
 	m->blob = misc44;
-	if (blob_fops)
+	if (blob_fops) {
 		fw_fops_init(&m->fw, blob_fops, misc44);
+		if (!strcmp(BLOB(misc44, T32_MISC44_NAME, const char *), "tx-isp"))
+			fw_tx_isp_init(&m->fw);
+	}
 	m->twin.name = BLOB(misc44, T32_MISC44_NAME, const char *);
 	m->twin.fops = blob_fops ? &m->fw.fops : NULL;
 	m->twin.parent = td ? &td->twin->dev : NULL;

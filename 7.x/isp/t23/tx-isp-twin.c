@@ -180,6 +180,69 @@ void fw_fops_init(struct fw_fops *t, const void *f44, void *blob)
 	}
 }
 
+/* ---- /dev/tx-isp ------------------------------------------------------------
+ *
+ * The firmware counts only the opens after a first one it never counts, so the
+ * first close tears the pipeline down under whoever else has the node open,
+ * and it takes no lock. Count here, and hand it the first open and the last
+ * close only. The lock also covers the sensor ioctls: the last close sleeps
+ * while it empties the sensor list.
+ */
+#define TX_ISP_REGISTER_SENSOR	0x805456c1
+#define TX_ISP_RELEASE_SENSOR	0x805456c2
+
+static DEFINE_MUTEX(tx_isp_lock);
+static unsigned int tx_isp_users;
+
+static int tx_isp_open(struct inode *inode, struct file *file)
+{
+	int ret = 0;
+
+	mutex_lock(&tx_isp_lock);
+	if (!tx_isp_users) {
+		ret = fw_open(inode, file);
+		/* it stops at the first subdev that fails: slake the ones before it */
+		if (ret)
+			fw_release(inode, file);
+	} else {
+		file->private_data = fw_of(file)->blob;
+	}
+	if (!ret)
+		tx_isp_users++;
+	mutex_unlock(&tx_isp_lock);
+	return ret;
+}
+
+static int tx_isp_release(struct inode *inode, struct file *file)
+{
+	int ret = 0;
+
+	mutex_lock(&tx_isp_lock);
+	if (!--tx_isp_users)
+		ret = fw_release(inode, file);
+	mutex_unlock(&tx_isp_lock);
+	return ret;
+}
+
+static long tx_isp_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	long ret;
+
+	if (cmd != TX_ISP_REGISTER_SENSOR && cmd != TX_ISP_RELEASE_SENSOR)
+		return fw_ioctl(file, cmd, arg);
+	mutex_lock(&tx_isp_lock);
+	ret = fw_ioctl(file, cmd, arg);
+	mutex_unlock(&tx_isp_lock);
+	return ret;
+}
+
+void fw_tx_isp_init(struct fw_fops *t)
+{
+	t->fops.open = tx_isp_open;
+	t->fops.release = tx_isp_release;
+	t->fops.unlocked_ioctl = tx_isp_ioctl;
+}
+
 /* ---- /proc ------------------------------------------------------------------ */
 
 struct fw_seq_ctx {
