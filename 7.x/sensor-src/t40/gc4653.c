@@ -610,6 +610,7 @@ static struct regval_list sensor_stream_on[] = {
 };
 
 static struct regval_list sensor_stream_off[] = {
+	{0x0100, 0x00},
 	{SENSOR_REG_END, 0x00},
 };
 
