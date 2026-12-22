@@ -1113,6 +1113,7 @@ struct t40_misc_twin {
 	void *blob;				/* firmware's miscdevice */
 	struct miscdevice twin;
 	struct fw_fops fw;
+	bool live;
 };
 
 static struct t40_misc_twin *t40_misc_twins[T40_MAX_TWINS];
@@ -1127,13 +1128,37 @@ static struct t40_misc_twin *t40_misc_twin_of(const void *blob)
 	return NULL;
 }
 
+static int t40_misc_add(struct t40_misc_twin *m)
+{
+	int ret;
+
+	m->twin.minor = BLOB(m->blob, T40_MISC44_MINOR, int);
+	ret = misc_register(&m->twin);
+	if (ret)
+		return ret;
+	m->live = true;
+	BLOB(m->blob, T40_MISC44_MINOR, int) = m->twin.minor;
+	BLOB(m->blob, T40_MISC44_THIS_DEVICE, struct device *) = m->twin.this_device;
+	return 0;
+}
+
 static int priv_misc_register(struct miscdevice *misc44)
 {
 	struct t40_misc_twin *m;
 	const void *blob_fops = BLOB(misc44, T40_MISC44_FOPS, const void *);
 	struct device *parent = BLOB(misc44, T40_MISC44_PARENT, struct device *);
 	struct t40_twin_dev *td = t40_dev_by_blob_dev(parent);
-	int i, ret;
+	int i;
+
+	/*
+	 * A frame channel node goes with the pipeline, but a process may still
+	 * have it open then: the twin and its fops stay for it, and for the next
+	 * registration. Every AddSensor registers the channels, also those that
+	 * are there; the firmware runs off its channel array if that fails.
+	 */
+	m = t40_misc_twin_of(misc44);
+	if (m)
+		return m->live ? 0 : t40_misc_add(m);
 
 	m = kzalloc(sizeof(*m), GFP_KERNEL);
 	if (!m)
@@ -1141,7 +1166,6 @@ static int priv_misc_register(struct miscdevice *misc44)
 	m->blob = misc44;
 	if (blob_fops)
 		fw_fops_init(&m->fw, blob_fops, misc44);
-	m->twin.minor = BLOB(misc44, T40_MISC44_MINOR, int);
 	m->twin.name = BLOB(misc44, T40_MISC44_NAME, const char *);
 	m->twin.fops = blob_fops ? &m->fw.fops : NULL;
 	m->twin.parent = td ? &td->twin->dev : NULL;
@@ -1161,33 +1185,17 @@ static int priv_misc_register(struct miscdevice *misc44)
 		return -ENOSPC;
 	}
 
-	ret = misc_register(&m->twin);
-	if (ret) {
-		mutex_lock(&t40_twin_lock);
-		t40_misc_twins[i] = NULL;
-		mutex_unlock(&t40_twin_lock);
-		kfree(m);
-		return ret;
-	}
-	BLOB(misc44, T40_MISC44_MINOR, int) = m->twin.minor;
-	BLOB(misc44, T40_MISC44_THIS_DEVICE, struct device *) = m->twin.this_device;
-	return 0;
+	return t40_misc_add(m);
 }
 
 static void priv_misc_deregister(struct miscdevice *misc44)
 {
 	struct t40_misc_twin *m = t40_misc_twin_of(misc44);
-	int i;
 
-	if (!m)
+	if (!m || !m->live)
 		return;
+	m->live = false;
 	misc_deregister(&m->twin);
-	mutex_lock(&t40_twin_lock);
-	for (i = 0; i < T40_MAX_TWINS; i++)
-		if (t40_misc_twins[i] == m)
-			t40_misc_twins[i] = NULL;
-	mutex_unlock(&t40_twin_lock);
-	kfree(m);
 }
 
 /* the firmware's own miscdevice reaches misc_deregister() directly */
@@ -1796,6 +1804,11 @@ static void t40_pins_put(void)
 void tx_isp_abi_exit(void)
 {
 	int i;
+
+	for (i = 0; i < T40_MAX_TWINS; i++) {
+		kfree(t40_misc_twins[i]);
+		t40_misc_twins[i] = NULL;
+	}
 
 	t40_irq_track_free_all();
 	t40_alloc_free_all();
