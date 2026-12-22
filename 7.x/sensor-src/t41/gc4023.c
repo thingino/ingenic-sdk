@@ -32,8 +32,9 @@
 #define SENSOR_REG_END 0xffff
 #define SENSOR_REG_DELAY 0x0000
 #define SENSOR_REG_DELAY 0x0000
-#define SENSOR_SUPPORT_30FPS_SCLK (0x7e9 * 0x4b0 * 2 * 25)
-#define SENSOR_SUPPORT_20FPS_SCLK 108*1000*1000
+#define SENSOR_SUPPORT_30FPS_SCLK (0x960 * 0x5dc * 30)
+#define SENSOR_SUPPORT_20FPS_SCLK (0x960 * 0x8ca * 20)
+#define SENSOR_SUPPORT_25FPS_SCLK (0x960 * 0x7e9 * 25)
 #define SENSOR_OUTPUT_MIN_FPS 5
 #define SENSOR_VERSION "H20230720"
 #define SENSOR_HIGH_TEMP    "highTemp"
@@ -157,6 +158,36 @@ unsigned int sensor_alloc_dgain(unsigned int isp_gain, unsigned char shift, unsi
 }
 
 struct tx_isp_mipi_bus sensor_mipi_linear = {
+	.mode = SENSOR_MIPI_OTHER_MODE,
+	.clk = 864,
+	.lans = 2,
+	.settle_time_apative_en = 0,
+	.mipi_sc.sensor_csi_fmt = TX_SENSOR_RAW10,
+	.mipi_sc.hcrop_diff_en = 0,
+	.mipi_sc.mipi_vcomp_en = 0,
+	.mipi_sc.mipi_hcomp_en = 0,
+	.image_twidth = 2560,
+	.image_theight = 1440,
+	.mipi_sc.mipi_crop_start0x = 0,
+	.mipi_sc.mipi_crop_start0y = 0,
+	.mipi_sc.mipi_crop_start1x = 0,
+	.mipi_sc.mipi_crop_start1y = 0,
+	.mipi_sc.mipi_crop_start2x = 0,
+	.mipi_sc.mipi_crop_start2y = 0,
+	.mipi_sc.mipi_crop_start3x = 0,
+	.mipi_sc.mipi_crop_start3y = 0,
+	.mipi_sc.line_sync_mode = 0,
+	.mipi_sc.work_start_flag = 0,
+	.mipi_sc.data_type_en = 0,
+	.mipi_sc.data_type_value = RAW10,
+	.mipi_sc.del_start = 0,
+	.mipi_sc.sensor_frame_mode = TX_SENSOR_DEFAULT_FRAME_MODE,
+	.mipi_sc.sensor_fid_mode = 0,
+	.mipi_sc.sensor_mode = TX_SENSOR_DEFAULT_MODE,
+};
+
+/* 25fps_24Mmipi window (win_sizes[1]) keeps its 704Mbps/lane PHY config */
+struct tx_isp_mipi_bus sensor_mipi_25fps_linear = {
 	.mode = SENSOR_MIPI_OTHER_MODE,
 	.clk = 702,
 	.lans = 2,
@@ -294,32 +325,24 @@ struct tx_isp_sensor_attribute sensor_attr = {
 	//      void priv; /* point to struct tx_isp_sensor_board_info */
 };
 
-static struct regval_list sensor_init_regs_2560_1440_25fps_mipi[] = {
-	/*version 1.2*/
-	/*mclk 27Mhz*/
-	/*mipi 702Mbps/lane*/
-	/*vts = 1800*/
-	/*window 2560 1440*/
-	/*row time=26.666us*/
-	/*bayer order  rggb*/
-	//row time=26.66us
-	//bayer order  rggb
-	/*SYSTEM*/
+
+static struct regval_list sensor_init_regs_2560_1440_30fps_mipi[] = {
+	/*2560x1440 30fps linear, mclk 27MHz, wpclk 216MHz, mipi 864Mbps/lane, vts 1500*/
 	{0x03fe, 0xf0},
 	{0x03fe, 0x00},
 	{0x03fe, 0x10},
 	{0x03fe, 0x00},
 	{0x0a38, 0x00},
 	{0x0a38, 0x01},
-	{0x0a20, 0x17},
+	{0x0a20, 0x07},
 	{0x061c, 0x50},
-	{0x061d, 0x21},
-	{0x061e, 0x50},
+	{0x061d, 0x22},
+	{0x061e, 0x78},
 	{0x061f, 0x06},
 	{0x0a21, 0x10},
 	{0x0a34, 0x40},
 	{0x0a35, 0x01},
-	{0x0a36, 0x42},
+	{0x0a36, 0x60},
 	{0x0a37, 0x06},
 	{0x0314, 0x50},
 	{0x0315, 0x00},
@@ -329,8 +352,8 @@ static struct regval_list sensor_init_regs_2560_1440_25fps_mipi[] = {
 	{0x0343, 0xb0},
 	{0x0259, 0x05},
 	{0x025a, 0xa0},
-	{0x0340, 0x07},
-	{0x0341, 0x53},
+	{0x0340, 0x05},
+	{0x0341, 0xdc},
 	{0x0347, 0x02},
 	{0x0348, 0x0a},
 	{0x0349, 0x08},
@@ -359,13 +382,13 @@ static struct regval_list sensor_init_regs_2560_1440_25fps_mipi[] = {
 	{0x072a, 0x18},
 	{0x0724, 0x0a},
 	{0x0727, 0x0a},
-	{0x072a, 0x1c},
-	{0x072b, 0x0a},
+	{0x072a, 0x18},
+	{0x072b, 0x08},
 	{0x1466, 0x10},
-	{0x1468, 0x18},
-	{0x1467, 0x18},
+	{0x1468, 0x0f},
+	{0x1467, 0x07},
 	{0x1469, 0x80},
-	{0x146a, 0xe8},
+	{0x146a, 0xbc},
 	{0x0707, 0x07},
 	{0x0737, 0x0f},
 	{0x0704, 0x01},
@@ -379,27 +402,27 @@ static struct regval_list sensor_init_regs_2560_1440_25fps_mipi[] = {
 	{0x1408, 0x16},
 	{0x1409, 0x03},
 	{0x146d, 0x0e},
-	{0x146e, 0x42},
-	{0x146f, 0x43},
-	{0x1470, 0x3c},
-	{0x1471, 0x3d},
+	{0x146e, 0x32},
+	{0x146f, 0x33},
+	{0x1470, 0x2c},
+	{0x1471, 0x2d},
 	{0x1472, 0x3a},
 	{0x1473, 0x3a},
 	{0x1474, 0x40},
-	{0x1475, 0x46},
+	{0x1475, 0x36},
 	{0x1420, 0x14},
 	{0x1464, 0x15},
 	{0x146c, 0x40},
 	{0x146d, 0x40},
 	{0x1423, 0x08},
 	{0x1428, 0x10},
-	{0x1462, 0x18},
+	{0x1462, 0x08},
 	{0x02ce, 0x04},
-	{0x143a, 0x0f},
+	{0x143a, 0x0b},
 	{0x142b, 0x88},
 	{0x0245, 0xc9},
 	{0x023a, 0x08},
-	{0x02cd, 0x92},
+	{0x02cd, 0x88},
 	{0x0612, 0x02},
 	{0x0613, 0xc7},
 	{0x0243, 0x03},
@@ -408,7 +431,7 @@ static struct regval_list sensor_init_regs_2560_1440_25fps_mipi[] = {
 	{0x0040, 0xa3},
 	{0x0075, 0x64},
 	{0x0004, 0x0f},
-	{0x0002, 0xab},
+	{0x0002, 0xa9},
 	{0x0053, 0x0a},
 	{0x0205, 0x0c},
 	{0x0202, 0x06},
@@ -469,9 +492,9 @@ static struct regval_list sensor_init_regs_2560_1440_25fps_24Mmipi[] = {
 	/*version 1.2*/
 	/*mclk 24Mhz*/
 	/*mipi 704Mbps/lane*/
-	/*vts = 1500*/
+	/*vts = 2025*/
 	/*window 2560 1440*/
-	/*row time=22.22us*/
+	/*row time=19.75us*/
 	/*bayer order  rggb*/
 
 	{0x03fe, 0xf0},
@@ -1153,7 +1176,7 @@ static struct tx_isp_sensor_win_setting sensor_win_sizes[] = {
 		.fps = 30 << 16 | 1,
 		.mbus_code = TISP_VI_FMT_SRGGB10_1X10,
 		.colorspace = TISP_COLORSPACE_SRGB,
-		.regs = sensor_init_regs_2560_1440_25fps_mipi,
+		.regs = sensor_init_regs_2560_1440_30fps_mipi,
 	},
 	{
 		.width = 2560,
@@ -1498,9 +1521,12 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 	/* return 0; */
 	switch (sensor->info.default_boot) {
 		case 0:
-		case 1:
 			wpclk = SENSOR_SUPPORT_30FPS_SCLK;
 			sensor_max_fps = TX_SENSOR_MAX_FPS_30;
+			break;
+		case 1:
+			wpclk = SENSOR_SUPPORT_25FPS_SCLK;
+			sensor_max_fps = TX_SENSOR_MAX_FPS_25;
 			break;
 		case 2:
 			wpclk = SENSOR_SUPPORT_20FPS_SCLK;
@@ -1535,6 +1561,8 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 	vts = wpclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
 	ret = sensor_write(sd, 0x0340, (unsigned char) ((vts & 0x3f00) >> 8));
 	ret += sensor_write(sd, 0x0341, (unsigned char) (vts & 0xff));
+	ret += sensor_write(sd, 0x0259, (unsigned char) (((vts - 32) >> 8) & 0x3f));
+	ret += sensor_write(sd, 0x025a, (unsigned char) ((vts - 32) & 0xff));
 	if (ret < 0)
 		return -1;
 
@@ -1634,31 +1662,31 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
 			sensor_attr.integration_time_limit = 1500 - 8;
 			sensor_attr.max_integration_time = 1500 - 8;
 			sensor_attr.again = 0;
-			sensor_attr.integration_time = 0x627;
+			sensor_attr.integration_time = 0x5a0;
 			break;
 		case 1:
 			wsize = &sensor_win_sizes[1];
 			sensor_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
-			memcpy(&sensor_attr.mipi, &sensor_mipi_linear, sizeof(sensor_mipi_linear));
-			sensor_attr.one_line_expr_in_us = 22;
+			memcpy(&sensor_attr.mipi, &sensor_mipi_25fps_linear, sizeof(sensor_mipi_25fps_linear));
+			sensor_attr.one_line_expr_in_us = 20;
 			sensor_attr.total_width = 3840;
-			sensor_attr.total_height = 1500;
-			sensor_attr.max_integration_time_native = 1500 - 8;
-			sensor_attr.integration_time_limit = 1500 - 8;
-			sensor_attr.max_integration_time = 1500 - 8;
+			sensor_attr.total_height = 2025;
+			sensor_attr.max_integration_time_native = 2025 - 8;
+			sensor_attr.integration_time_limit = 2025 - 8;
+			sensor_attr.max_integration_time = 2025 - 8;
 			sensor_attr.again = 0;
-			sensor_attr.integration_time = 0x627;
+			sensor_attr.integration_time = 0x5a0;
 			break;
 		case 2:
 			wsize = &sensor_win_sizes[2];
 			sensor_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
 			memcpy(&sensor_attr.mipi, &sensor_mipi_20fps_linear, sizeof(sensor_mipi_20fps_linear));
-			sensor_attr.one_line_expr_in_us = 33;
+			sensor_attr.one_line_expr_in_us = 22;
 			sensor_attr.total_width = 2400;
-			sensor_attr.total_height = 1500;
-			sensor_attr.max_integration_time_native = 1500 - 8;
-			sensor_attr.integration_time_limit = 1500 - 8;
-			sensor_attr.max_integration_time = 1500 - 8;
+			sensor_attr.total_height = 2250;
+			sensor_attr.max_integration_time_native = 2250 - 8;
+			sensor_attr.integration_time_limit = 2250 - 8;
+			sensor_attr.max_integration_time = 2250 - 8;
 			sensor_attr.again = 0;
 			sensor_attr.integration_time = 0x627;
 			break;
@@ -1666,12 +1694,12 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
 			wsize = &sensor_win_sizes[3];
 			sensor_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
 			memcpy(&sensor_attr.mipi, &sensor_mipi_15fps_linear, sizeof(sensor_mipi_15fps_linear));
-			sensor_attr.one_line_expr_in_us = 44;
+			sensor_attr.one_line_expr_in_us = 22;
 			sensor_attr.total_width = 2400;
-			sensor_attr.total_height = 1500;
-			sensor_attr.max_integration_time_native = 1500 - 8;
-			sensor_attr.integration_time_limit = 1500 - 8;
-			sensor_attr.max_integration_time = 1500 - 8;
+			sensor_attr.total_height = 3000;
+			sensor_attr.max_integration_time_native = 3000 - 8;
+			sensor_attr.integration_time_limit = 3000 - 8;
+			sensor_attr.max_integration_time = 3000 - 8;
 			sensor_attr.again = 0;
 			sensor_attr.integration_time = 0x627;
 			break;
