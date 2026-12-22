@@ -901,6 +901,11 @@ static struct i2c_client *priv_i2c_new_device(struct i2c_adapter *adap,
 		real = dev ? i2c_verify_client(dev) : NULL;
 	}
 	existing = !!real;
+	if (existing && t23_i2c_twin_of(real)) {
+		/* the firmware has this sensor in its list, and would add it again */
+		put_device(&real->dev);
+		goto no_client;
+	}
 	if (!existing) {
 		real = i2c_new_client_device(adap, &info);
 		if (IS_ERR(real))
