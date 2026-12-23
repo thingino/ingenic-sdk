@@ -1611,13 +1611,91 @@ static irqreturn_t t23_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handl
 	return IRQ_HANDLED;
 }
 
-static void t23_core_isr_init(void)
+/*
+ * ---- the IVDC, multi-sensor firmware ------------------------------------------
+ *
+ * In direct mode the main streams of all sensors share the IVDC's line buffer.
+ * The firmware resets it at each main's stream on. When the encoder is reading
+ * another sensor's frame then, it runs into errors and the IVDC never starts a
+ * frame again: all main streams stay dead. So only the first main gets there;
+ * hand the stream on of a further one straight on to the core. The interrupt
+ * goes with channel 0, off at its stream off and on again here.
+ */
+#define T23_SD_NUM_OUTPADS	0xcc	/* u16 */
+#define T23_SD_OUTPADS		0xd0
+#define T23_SD_INPADS		0xd4
+#define T23_PAD_SIZE		0x24
+#define T23_PAD_INDEX		0x04	/* u8 */
+#define T23_PAD_EVENT		0x1c
+#define T23_SD_IRQDEV		0x84
+#define T23_SD_ENABLE_IRQ	0x88	/* void (*)(struct tx_isp_irq_device *) */
+#define T23_SD_PRIV		0xd8
+#define T23_IVDC_REGS		0xe4	/* in the IVDC's private data: void __iomem * */
+#define T23_IVDC_INT_ENABLE	0x40
+#define T23_IVDC_INTS		0x244fc0ff	/* as the firmware */
+
+typedef void (*t23_irq_fn_t)(void *irqdev);
+typedef int (*t23_pad_event_t)(struct tx_isp_subdev_pad *pad, unsigned int event, void *data);
+
+extern struct tx_isp_subdev_core_ops t23_ivdc_core_ops;
+static int (*t23_ivdc_init_fw)(struct tx_isp_subdev *sd, int on);
+static t23_pad_event_t t23_ivdc_event_fw;
+static unsigned long t23_ivdc_streams;
+
+static int t23_ivdc_event(struct tx_isp_subdev_pad *pad, unsigned int event, void *data)
+{
+	unsigned int c = BLOB(pad, T23_PAD_INDEX, u8);
+	int ret;
+
+	if (event == TX_ISP_EVENT_FRAME_CHAN_STREAM_ON && (t23_ivdc_streams & ~BIT(c))) {
+		void *in = BLOB(pad->sd, T23_SD_INPADS, u8 *) + c * T23_PAD_SIZE;
+
+		if (!c) {
+			t23_irq_fn_t enable = BLOB(pad->sd, T23_SD_ENABLE_IRQ, t23_irq_fn_t);
+
+			enable((u8 *)pad->sd + T23_SD_IRQDEV);
+			writel(T23_IVDC_INTS, BLOB(BLOB(pad->sd, T23_SD_PRIV, u8 *), T23_IVDC_REGS,
+						   void __iomem *) + T23_IVDC_INT_ENABLE);
+		}
+		ret = tx_isp_send_event_to_remote(in, event, NULL);
+		if (ret == -ENOIOCTLCMD)
+			ret = 0;
+	} else {
+		ret = t23_ivdc_event_fw(pad, event, data);
+	}
+	if (event == TX_ISP_EVENT_FRAME_CHAN_STREAM_ON && !ret)
+		set_bit(c, &t23_ivdc_streams);
+	else if (event == TX_ISP_EVENT_FRAME_CHAN_STREAM_OFF)
+		clear_bit(c, &t23_ivdc_streams);
+	return ret;
+}
+
+static int t23_ivdc_init(struct tx_isp_subdev *sd, int on)
+{
+	int i;
+
+	for (i = 0; i < BLOB(sd, T23_SD_NUM_OUTPADS, u16); i++) {
+		t23_pad_event_t *event = (t23_pad_event_t *)(BLOB(sd, T23_SD_OUTPADS, u8 *) +
+							     i * T23_PAD_SIZE + T23_PAD_EVENT);
+
+		if (*event && *event != t23_ivdc_event) {
+			t23_ivdc_event_fw = *event;
+			*event = t23_ivdc_event;
+		}
+	}
+	t23_ivdc_streams = 0;
+	return t23_ivdc_init_fw(sd, on);
+}
+
+static void t23_ms_ops_init(void)
 {
 	t23_core_isr_fw = t23_core_ops.interrupt_service_routine;
 	t23_core_ops.interrupt_service_routine = t23_core_isr;
+	t23_ivdc_init_fw = t23_ivdc_core_ops.init;
+	t23_ivdc_core_ops.init = t23_ivdc_init;
 }
 #else
-static void t23_core_isr_init(void) {}
+static void t23_ms_ops_init(void) {}
 #endif
 
 void tx_isp_abi_exit(void)
@@ -1715,7 +1793,7 @@ int tx_isp_abi_init(void)
 		ret = -ENODEV;
 		goto err;
 	}
-	t23_core_isr_init();
+	t23_ms_ops_init();
 	return 0;
 
 err:

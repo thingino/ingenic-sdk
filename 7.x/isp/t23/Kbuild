@@ -84,10 +84,11 @@ T23_FWC_SHARED += apical_isp_awb_zone_statis_g_attr.isra.97 apical_isp_awb_zone_
 	apical_isp_autozoom_g_attr.isra.71
 endif
 
-# tx-isp-abi.c wraps the core's interrupt handler of the multi-sensor firmware,
-# through its ops table.
+# tx-isp-abi.c wraps the core's interrupt handler and the IVDC's set-up of the
+# multi-sensor firmware, through their ops tables.
 ifdef CONFIG_MULTI_SENSOR
-T23_REDEF += --redefine-sym ispcore_subdev_core_ops=t23_core_ops --globalize-symbol=t23_core_ops
+T23_REDEF += --redefine-sym ispcore_subdev_core_ops=t23_core_ops --globalize-symbol=t23_core_ops \
+	     --redefine-sym ivdc_core_ops=t23_ivdc_core_ops --globalize-symbol=t23_ivdc_core_ops
 endif
 
 T23_REDEF += $(foreach f,$(T23_FWC_FUNCS),--redefine-sym $(f)=t23fw_$(f) --globalize-symbol=t23fw_$(f)) \
