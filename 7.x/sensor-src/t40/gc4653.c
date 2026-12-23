@@ -606,6 +606,7 @@ struct tx_isp_sensor_win_setting *wsize = &sensor_win_sizes[0];
  */
 
 static struct regval_list sensor_stream_on[] = {
+	{0x0100, 0x09},
 	{SENSOR_REG_END, 0x00},
 };
 
@@ -864,6 +865,7 @@ static int sensor_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init
 		}
 	} else {
 		ret = sensor_write_array(sd, sensor_stream_off);
+		sensor->video.state = TX_ISP_MODULE_INIT;
 		pr_debug("%s stream off\n", SENSOR_NAME);
 	}
 
