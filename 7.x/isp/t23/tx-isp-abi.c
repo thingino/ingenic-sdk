@@ -59,6 +59,7 @@
 #include <dt-bindings/clock/ingenic,t23-cgu.h>
 
 #include <txx-funcs.h>
+#include <tx-isp-common.h>
 #include <tx-isp-device.h>
 #include <tx-isp-debug.h>
 #include <soc/gpio.h>
@@ -1593,6 +1594,32 @@ static void t23_pins_put(void)
 	}
 }
 
+/*
+ * ---- the core's interrupt, multi-sensor firmware ------------------------------
+ *
+ * This firmware asks for its interrupt thread as the other one does, but its
+ * thread is empty. The line is a ONESHOT one: it stays masked until the thread
+ * has run, tens of ms while the CPU is busy in the kernel. So never wake it.
+ */
+#ifdef CONFIG_MULTI_SENSOR
+extern struct tx_isp_subdev_core_ops t23_core_ops;
+static irqreturn_t (*t23_core_isr_fw)(struct tx_isp_subdev *sd, u32 flags, bool *handled);
+
+static irqreturn_t t23_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handled)
+{
+	t23_core_isr_fw(sd, flags, handled);
+	return IRQ_HANDLED;
+}
+
+static void t23_core_isr_init(void)
+{
+	t23_core_isr_fw = t23_core_ops.interrupt_service_routine;
+	t23_core_ops.interrupt_service_routine = t23_core_isr;
+}
+#else
+static void t23_core_isr_init(void) {}
+#endif
+
 void tx_isp_abi_exit(void)
 {
 	int i;
@@ -1688,6 +1715,7 @@ int tx_isp_abi_init(void)
 		ret = -ENODEV;
 		goto err;
 	}
+	t23_core_isr_init();
 	return 0;
 
 err:
