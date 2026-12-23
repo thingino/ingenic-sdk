@@ -58,6 +58,13 @@ T40_REDEF += \
 T40_REDEF += \
 	--redefine-sym pstMainAwbOri=t40_awb_main --globalize-symbol=t40_awb_main \
 	--redefine-sym pstSecAwbOri=t40_awb_sec --globalize-symbol=t40_awb_sec
+T40_REDEF += \
+	--redefine-sym stMainCcmInterOri=t40_ccm_main --globalize-symbol=t40_ccm_main \
+	--redefine-sym stSecCcmInterOri=t40_ccm_sec --globalize-symbol=t40_ccm_sec \
+	--redefine-sym stMainBcshInterOri=t40_bcsh_main --globalize-symbol=t40_bcsh_main \
+	--redefine-sym stSecBcshInterOri=t40_bcsh_sec --globalize-symbol=t40_bcsh_sec \
+	--redefine-sym stMainAfInterOri=t40_af_main --globalize-symbol=t40_af_main \
+	--redefine-sym stSecAfInterOri=t40_af_sec --globalize-symbol=t40_af_sec
 
 # 4.4.94's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same the firmware's ksymtab symbols in the native format.

@@ -2028,10 +2028,49 @@ static irqreturn_t t40_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handl
 	return IRQ_HANDLED;
 }
 
-static void t40_core_isr_init(void)
+/*
+ * ---- colours of the last run --------------------------------------------------
+ *
+ * The firmware resets the ISP at the last close and allocates its tables again
+ * at the next start, but the colour correction, brightness/saturation and
+ * autofocus blocks keep "has been set up" in their static data. From the second
+ * start on they leave out the colour correction limits, and may go on with the
+ * colour matrix and the autofocus window of the last run, say those of the night
+ * mode. Put the flags back to their load-time values when an input is released.
+ */
+#define T40_AF_WRITTEN		6
+
+extern u8 t40_ccm_main[], t40_ccm_sec[];
+extern u8 t40_bcsh_main[], t40_bcsh_sec[];
+extern u8 t40_af_main[], t40_af_sec[];
+
+static int (*t40_core_init_fw)(struct tx_isp_subdev *sd, struct tx_isp_initarg *init);
+
+static int t40_core_init(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
+{
+	int ret = t40_core_init_fw(sd, init);
+
+	if (init->enable)
+		return ret;
+
+	if (init->vinum == 0) {
+		t40_ccm_main[0] = 1;
+		t40_bcsh_main[0] = 1;
+		t40_af_main[T40_AF_WRITTEN] = 0;
+	} else if (init->vinum == 1) {
+		t40_ccm_sec[0] = 1;
+		t40_bcsh_sec[0] = 1;
+		t40_af_sec[T40_AF_WRITTEN] = 0;
+	}
+	return ret;
+}
+
+static void t40_core_ops_init(void)
 {
 	t40_core_isr_fw = t40_core_ops.interrupt_service_routine;
 	t40_core_ops.interrupt_service_routine = t40_core_isr;
+	t40_core_init_fw = t40_core_ops.init;
+	t40_core_ops.init = t40_core_init;
 }
 
 void tx_isp_abi_exit(void)
@@ -2108,7 +2147,7 @@ int tx_isp_abi_init(void)
 		t40_clk_lookups[i] = cl;
 	}
 	t40_stream_order_init();
-	t40_core_isr_init();
+	t40_core_ops_init();
 	return 0;
 
 err:
