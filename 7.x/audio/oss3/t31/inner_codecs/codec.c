@@ -173,7 +173,7 @@ static void codec_warmup_record(void)
 	msleep(10);
 	codec_reg_set(TS_CODEC_CMICGAINR_24, 6, 7, 0x2);
 	msleep(10);
-	codec_reg_set(TS_CODEC_CALCGR_25, 0, 4, 0x1E);
+	codec_reg_set(TS_CODEC_CALCGR_25, 0, 4, 0xc);
 	msleep(10);
 	codec_reg_set(TS_CODEC_CCR_21, 0, 6, 0x1);
 	msleep(11);
@@ -209,7 +209,7 @@ static int codec_enable_record(void)
 	codec_reg_set(TS_CODEC_CANACR_26, 7, 7, 0x1);
 	codec_reg_set(TS_CODEC_CMICCR_23, 6, 6, 0x1);
 	codec_reg_set(TS_CODEC_CMICGAINR_24, 6, 7, 0x2);
-	codec_reg_set(TS_CODEC_CALCGR_25, 0, 4, 0x1E);
+	codec_reg_set(TS_CODEC_CALCGR_25, 0, 4, 0xc);
 	codec_reg_set(TS_CODEC_CCR_21, 0, 6, 0x1);
 	codec_reg_set(TS_CODEC_CMICCR_23, 4, 4, 1);
 	return 0;
