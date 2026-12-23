@@ -35,6 +35,10 @@ static int mono_channel = 2;
 module_param(mono_channel, int, S_IRUGO);
 MODULE_PARM_DESC(mono_channel, "mic record channel select:1 left mono 2 right mono");
 
+static int alc_mode = 0;
+module_param(alc_mode, int, S_IRUGO);
+MODULE_PARM_DESC(alc_mode, "Capture gain: 0 a fixed gain (0-31), 1 the range of the automatic level control (0-7)");
+
 static int samplerate = 0;
 module_param(samplerate, int, S_IRUGO);
 MODULE_PARM_DESC(samplerate, "max samplerate you use");
@@ -487,7 +491,7 @@ static int mic_init(void *pipe)
 	cur_codec->transfer_info.rate2mclk = MCLK_DIV_TO_SAMPLE;
 	cur_codec->again = DEFAULT_AGAIN;
 	cur_codec->dgain = DEFAULT_DGAIN;
-	cur_codec->alc_en = DEFAULT_ALC_EN;
+	cur_codec->alc_en = !!alc_mode;
 	cur_codec->trigger = DEFAULT_RECORD_TRIGGER;
 	cur_codec->data_type.frame_size = DEFAULT_FRAME_SIZE;
 	cur_codec->data_type.frame_vsize = DEFAULT_VFRAME_SIZE;
@@ -778,7 +782,7 @@ static int mic_deinit(void *pipe)
 	cur_codec->transfer_info.rate2mclk = MCLK_DIV_TO_SAMPLE;
 	cur_codec->again = DEFAULT_AGAIN;
 	cur_codec->dgain = DEFAULT_DGAIN;
-	cur_codec->alc_en = DEFAULT_ALC_EN;
+	cur_codec->alc_en = !!alc_mode;
 	cur_codec->trigger = DEFAULT_RECORD_TRIGGER;
 	cur_codec->data_type.frame_size = DEFAULT_FRAME_SIZE;
 	cur_codec->data_type.frame_vsize = DEFAULT_VFRAME_SIZE;

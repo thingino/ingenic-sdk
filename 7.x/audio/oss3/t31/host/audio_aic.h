@@ -93,7 +93,6 @@ struct audio_aic_device {
 
 #define DEFAULT_AGAIN 0
 #define DEFAULT_DGAIN 0
-#define DEFAULT_ALC_EN 0
 
 #define DEFAULT_FRAME_SIZE 0
 #define DEFAULT_VFRAME_SIZE 0
