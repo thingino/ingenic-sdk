@@ -59,6 +59,7 @@
 #include <dt-bindings/clock/ingenic,t41-cgu.h>
 
 #include <txx-funcs.h>
+#include <tx-isp-common.h>
 #include <tx-isp-device.h>
 #include <soc/gpio.h>
 #include "tx-isp-abi.h"
@@ -1786,6 +1787,29 @@ static void t41_pins_put(void)
 	}
 }
 
+/*
+ * ---- the core's interrupt -----------------------------------------------------
+ *
+ * The firmware asks for its interrupt thread with every AE histogram. The
+ * thread does nothing on this SoC, but the line is a ONESHOT one: it stays
+ * masked until the thread has run. That takes tens of ms while the CPU is busy
+ * in the kernel, long enough for two frames to end. So never wake it.
+ */
+extern struct tx_isp_subdev_core_ops t41_core_ops;
+static irqreturn_t (*t41_core_isr_fw)(struct tx_isp_subdev *sd, u32 status, bool *handled);
+
+static irqreturn_t t41_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handled)
+{
+	t41_core_isr_fw(sd, flags, handled);
+	return IRQ_HANDLED;
+}
+
+static void t41_core_isr_init(void)
+{
+	t41_core_isr_fw = t41_core_ops.interrupt_service_routine;
+	t41_core_ops.interrupt_service_routine = t41_core_isr;
+}
+
 void tx_isp_abi_exit(void)
 {
 	int i;
@@ -1858,6 +1882,7 @@ int tx_isp_abi_init(void)
 		}
 		t41_clk_lookups[i] = cl;
 	}
+	t41_core_isr_init();
 	return 0;
 
 err:

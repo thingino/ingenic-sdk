@@ -42,6 +42,10 @@ T41_REDEF := \
 	--redefine-sym __div64_32=t41___div64_32 \
 	--redefine-sym mips_io_port_base=t41_mips_io_port_base
 
+# The core's interrupt handler is wrapped in tx-isp-abi.c, through its ops table.
+T41_REDEF += \
+	--redefine-sym ispcore_subdev_core_ops=t41_core_ops --globalize-symbol=t41_core_ops
+
 # 4.4.94's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same seven symbols in the native format.
 T41_STRIP := -R '___ksymtab+*' -R '.rel___ksymtab+*' -R __ksymtab_strings \
