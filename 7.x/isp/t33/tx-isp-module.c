@@ -21,6 +21,7 @@ static int __init tx_isp_module_init(void)
 
 	if (ret)
 		return ret;
+	t33_frame_works_init();
 	ret = tx_isp_init();
 	if (ret) {
 		tx_isp_abi_exit();

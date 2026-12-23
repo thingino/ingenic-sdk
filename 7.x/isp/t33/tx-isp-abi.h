@@ -115,6 +115,7 @@ void t33___iounmap_44(const volatile void __iomem *addr);
 int t33_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *), void *data);
 bool t33_queue_work_44(struct work_struct *work);
 bool t33_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work);
+void t33_frame_works_init(void);
 extern unsigned long t33_rmem_base, t33_rmem_size;
 void *t33_priv_kmalloc(size_t s, gfp_t gfp);
 void t33_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,

@@ -43,7 +43,9 @@ T33_REDEF := \
 	--redefine-sym dma_sync_single_for_device=t33_dma_sync_single_for_device \
 	--redefine-sym filp_open=t33_filp_open \
 	--redefine-sym filp_close=t33_filp_close \
-	--redefine-sym preempt_schedule=t33_preempt_schedule_44
+	--redefine-sym preempt_schedule=t33_preempt_schedule_44 \
+	--redefine-sym ispcore_sensor_ops=t33_ispcore_sensor_ops \
+	--globalize-symbol=t33_ispcore_sensor_ops
 
 # 5.15's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same six symbols in the native format.
