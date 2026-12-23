@@ -59,6 +59,7 @@
 #include <dt-bindings/clock/ingenic,t40-cgu.h>
 
 #include <txx-funcs.h>
+#include <tx-isp-common.h>
 #include <tx-isp-device.h>
 #include <soc/gpio.h>
 #include "tx-isp-abi.h"
@@ -1808,6 +1809,82 @@ static void t40_pins_put(void)
 	}
 }
 
+/*
+ * ---- order of the input at stream on ----------------------------------------
+ *
+ * The firmware never closes the VIC. At the next stream on it brings the CSI
+ * PHY up, sleeps 10 ms, restarts the VIC and calls the sensor. From a sensor
+ * that still streams, a frame can begin in that time and be cut by the
+ * restart or by the sensor's register table. The ISP then has a cut line in
+ * its pipe, and an odd number of pixels in it shifts the Bayer pattern until
+ * the next stop. So close the VIC before the CSI opens, and start it when the
+ * sensor has been set up; it waits for a frame start itself.
+ */
+#define T40_VIC_IOBASE		232	/* in the VIC's device: void __iomem * */
+#define T40_VIC_STATE(n)	(612 + (n) * 4)	/* enum tx_isp_module_state */
+#define T40_VIC_CTRL(n)		((n) * 0x10000)
+#define T40_VIC_RESET		BIT(2)
+#define T40_VINUMS		3
+
+extern struct tx_isp_subdev_video_ops t40_csi_video_ops, t40_vic_video_ops, t40_vin_video_ops;
+extern int t40_vic_index_cal(void *vic, unsigned int vinum);
+extern void *t40_vic_dev;	/* the firmware's dump_vsd */
+
+static int (*t40_csi_s_stream_fw)(struct tx_isp_subdev *sd, struct tx_isp_initarg *init);
+static int (*t40_vic_s_stream_fw)(struct tx_isp_subdev *sd, struct tx_isp_initarg *init);
+static int (*t40_vin_s_stream_fw)(struct tx_isp_subdev *sd, struct tx_isp_initarg *init);
+static struct tx_isp_subdev *t40_vic_held[T40_VINUMS];
+
+/* a running VIC gets a second stream-on just before a stop: leave it alone */
+static bool t40_vic_starts(const struct tx_isp_initarg *init)
+{
+	return init->enable && (unsigned int)init->vinum < T40_VINUMS && t40_vic_dev &&
+	       BLOB(t40_vic_dev, T40_VIC_STATE(init->vinum), int) != TX_ISP_MODULE_RUNNING;
+}
+
+static int t40_csi_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
+{
+	if (t40_vic_starts(init))
+		writel(T40_VIC_RESET, BLOB(t40_vic_dev, T40_VIC_IOBASE, void __iomem *) +
+		       T40_VIC_CTRL(t40_vic_index_cal(t40_vic_dev, init->vinum)));
+	return t40_csi_s_stream_fw(sd, init);
+}
+
+static int t40_vic_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
+{
+	if (t40_vic_starts(init)) {
+		t40_vic_held[init->vinum] = sd;
+		return 0;
+	}
+	return t40_vic_s_stream_fw(sd, init);
+}
+
+static int t40_vin_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
+{
+	int ret = t40_vin_s_stream_fw(sd, init);
+	struct tx_isp_subdev *vic;
+
+	if ((unsigned int)init->vinum >= T40_VINUMS)
+		return ret;
+
+	vic = t40_vic_held[init->vinum];
+	t40_vic_held[init->vinum] = NULL;
+	/* -ENOIOCTLCMD: a sensor without s_stream, no error for the firmware */
+	if (vic && init->enable && (!ret || ret == -ENOIOCTLCMD))
+		return t40_vic_s_stream_fw(vic, init) ?: ret;
+	return ret;
+}
+
+static void t40_stream_order_init(void)
+{
+	t40_csi_s_stream_fw = t40_csi_video_ops.s_stream;
+	t40_csi_video_ops.s_stream = t40_csi_s_stream;
+	t40_vic_s_stream_fw = t40_vic_video_ops.s_stream;
+	t40_vic_video_ops.s_stream = t40_vic_s_stream;
+	t40_vin_s_stream_fw = t40_vin_video_ops.s_stream;
+	t40_vin_video_ops.s_stream = t40_vin_s_stream;
+}
+
 void tx_isp_abi_exit(void)
 {
 	int i;
@@ -1881,6 +1958,7 @@ int tx_isp_abi_init(void)
 		}
 		t40_clk_lookups[i] = cl;
 	}
+	t40_stream_order_init();
 	return 0;
 
 err:

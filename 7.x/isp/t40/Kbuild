@@ -44,6 +44,14 @@ T40_REDEF := \
 	--redefine-sym __div64_32=t40___div64_32 \
 	--redefine-sym mips_io_port_base=t40_mips_io_port_base
 
+# The stream-on order is changed in tx-isp-abi.c, through the firmware's own tables.
+T40_REDEF += \
+	--redefine-sym csi_video_ops=t40_csi_video_ops --globalize-symbol=t40_csi_video_ops \
+	--redefine-sym vic_video_ops=t40_vic_video_ops --globalize-symbol=t40_vic_video_ops \
+	--redefine-sym vin_subdev_video_ops=t40_vin_video_ops --globalize-symbol=t40_vin_video_ops \
+	--redefine-sym tx_isp_vic_index_cal=t40_vic_index_cal --globalize-symbol=t40_vic_index_cal \
+	--redefine-sym dump_vsd=t40_vic_dev --globalize-symbol=t40_vic_dev
+
 # 4.4.94's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same the firmware's ksymtab symbols in the native format.
 T40_STRIP := -R '___ksymtab+*' -R '.rel___ksymtab+*' -R __ksymtab_strings \
