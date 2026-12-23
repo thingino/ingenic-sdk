@@ -363,6 +363,15 @@ static int codec_record_set_endpoint(int enable)
 	return ret;
 }
 
+/* The codec takes a new gain for certain only at the moment the microphone is unmuted */
+static void codec_load_gain(void)
+{
+	if (!(codec_reg_read(g_codec_dev, TS_CODEC_CMICCR_23) & (1 << 4)))
+		return;
+	codec_reg_set(TS_CODEC_CMICCR_23, 4, 4, 0);
+	codec_reg_set(TS_CODEC_CMICCR_23, 4, 4, 1);
+}
+
 static int codec_record_set_again(int channel, int gain)
 {
 	/******************************************\
@@ -378,6 +387,7 @@ static int codec_record_set_again(int channel, int gain)
 	codec_reg_set(TS_CODEC_CAFG_49, 6, 6, 0);
 	msleep(10);
 	codec_reg_set(TS_CODEC_CALCGR_25, 0, 4, analog_gain);
+	codec_load_gain();
 	msleep(10);
 	return 0;
 }
