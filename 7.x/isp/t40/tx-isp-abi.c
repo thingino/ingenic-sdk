@@ -1965,6 +1965,39 @@ static void t40_done_fifo_trim(struct tx_isp_subdev *sd, int s, int c, u32 statu
 }
 
 /*
+ * ---- white balance that stops on its way ----------------------------------------
+ *
+ * When nothing changes, the firmware's white balance goes to sleep: it only
+ * calculates in frames whose mean colour differs from the last one. It never
+ * leaves this mode when it has to move again. At a start the first frames,
+ * without usable zones, send it to sleep. Then it makes one step for each
+ * change of the mean and stands still on its way when the picture settles,
+ * with an orange cast for hours. It only goes to sleep at its target, so
+ * asleep and not at the target means that it has been woken: clear the flag.
+ */
+#define T40_CORE_STATE(s)	(0x128 + (s) * 4)	/* in T40_CORE_PRIV */
+#define T40_AWB_GAINS		0x05	/* struct t40_awb_gains * */
+#define T40_AWB_ASLEEP		0x67	/* u8 * */
+
+struct t40_awb_gains {
+	u32 moving, step;
+	u32 target[2];
+	u32 now[2];
+};
+
+extern void *t40_awb_main[], *t40_awb_sec[];
+
+static void t40_awb_wake(void **awb)
+{
+	const struct t40_awb_gains *g = awb[T40_AWB_GAINS];
+	u8 *asleep = awb[T40_AWB_ASLEEP];
+
+	if (g && asleep && *asleep &&
+	    (g->target[0] != g->now[0] || g->target[1] != g->now[1]))
+		*asleep = 0;
+}
+
+/*
  * ---- the core's interrupt -----------------------------------------------------
  *
  * The firmware asks for its interrupt thread with every AE histogram. The
@@ -1985,6 +2018,11 @@ static irqreturn_t t40_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handl
 
 		for (c = 1; status && c < 3; c++)
 			t40_done_fifo_trim(sd, s, c, status);
+		/* the tables are freed after the state has changed */
+		if ((status & T40_ISP_FRAME_START) &&
+		    BLOB(BLOB(sd, T40_CORE_PRIV, u8 *), T40_CORE_STATE(s), int) ==
+		    TX_ISP_MODULE_RUNNING)
+			t40_awb_wake(s ? t40_awb_sec : t40_awb_main);
 	}
 	t40_core_isr_fw(sd, flags, handled);
 	return IRQ_HANDLED;
