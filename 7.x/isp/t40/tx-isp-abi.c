@@ -1885,6 +1885,29 @@ static void t40_stream_order_init(void)
 	t40_vin_video_ops.s_stream = t40_vin_s_stream;
 }
 
+/*
+ * ---- the core's interrupt -----------------------------------------------------
+ *
+ * The firmware asks for its interrupt thread with every AE histogram. The
+ * thread does nothing on this SoC, but the line is a ONESHOT one: it stays
+ * masked until the thread has run. That takes tens of ms while the CPU is busy
+ * in the kernel, long enough for two frames to end. So never wake it.
+ */
+extern struct tx_isp_subdev_core_ops t40_core_ops;
+static irqreturn_t (*t40_core_isr_fw)(struct tx_isp_subdev *sd, u32 status, bool *handled);
+
+static irqreturn_t t40_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handled)
+{
+	t40_core_isr_fw(sd, flags, handled);
+	return IRQ_HANDLED;
+}
+
+static void t40_core_isr_init(void)
+{
+	t40_core_isr_fw = t40_core_ops.interrupt_service_routine;
+	t40_core_ops.interrupt_service_routine = t40_core_isr;
+}
+
 void tx_isp_abi_exit(void)
 {
 	int i;
@@ -1959,6 +1982,7 @@ int tx_isp_abi_init(void)
 		t40_clk_lookups[i] = cl;
 	}
 	t40_stream_order_init();
+	t40_core_isr_init();
 	return 0;
 
 err:

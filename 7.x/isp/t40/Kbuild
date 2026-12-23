@@ -52,6 +52,10 @@ T40_REDEF += \
 	--redefine-sym tx_isp_vic_index_cal=t40_vic_index_cal --globalize-symbol=t40_vic_index_cal \
 	--redefine-sym dump_vsd=t40_vic_dev --globalize-symbol=t40_vic_dev
 
+# The core's interrupt handler is wrapped in tx-isp-abi.c, through its ops table.
+T40_REDEF += \
+	--redefine-sym ispcore_subdev_core_ops=t40_core_ops --globalize-symbol=t40_core_ops
+
 # 4.4.94's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same the firmware's ksymtab symbols in the native format.
 T40_STRIP := -R '___ksymtab+*' -R '.rel___ksymtab+*' -R __ksymtab_strings \
