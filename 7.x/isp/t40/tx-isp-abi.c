@@ -44,6 +44,7 @@
 #include <linux/completion.h>
 #include <linux/capability.h>
 #include <linux/sched.h>
+#include <linux/bitfield.h>
 #include <linux/bug.h>
 #include <linux/dcache.h>
 #include <linux/of.h>
@@ -1886,6 +1887,84 @@ static void t40_stream_order_init(void)
 }
 
 /*
+ * ---- frames whose interrupt got lost ------------------------------------------
+ *
+ * The scaler queues the address of each finished frame in a FIFO per channel.
+ * The firmware's handler empties it for channel 0 and hands on the newest
+ * address; the buffer code completes the older buffers with it. For the other
+ * channels it reads one address per interrupt, so when two frames end before
+ * the handler runs, one buffer stays in the FIFO until the channel restarts.
+ * With two buffers that is every other frame lost, or all of them.
+ *
+ * Leave only the newest address before the firmware's handler runs. A channel
+ * with all its buffers in the FIFO gets no more interrupts: serve it at the
+ * frame start.
+ */
+#define T40_CORE_REGS		0xe8	/* in the core's subdev: void __iomem * */
+#define T40_CORE_PRIV		0x10c	/* in the core's subdev */
+#define T40_CORE_CHANS		0x274	/* in the core's private data */
+#define T40_CHAN_SIZE		0xd8
+#define T40_CHAN_STATE		0x7c	/* enum tx_isp_module_state */
+#define T40_CHAN_PAD		0x80
+#define T40_CHAN_JOINT		0xd4	/* u8: channels that share a picture */
+
+#define T40_ISP_STATUS(s)	(0x40028 + (s) * 0x10)
+#define T40_ISP_FRAME_START	BIT(13)
+#define T40_MSCA_DONE(s, c)	(0x1617c + (s) * 0x1000 + (c) * 0x100)
+#define T40_MSCA_DONE_COUNT	GENMASK(11, 8)
+
+#define T40_EVENT_BUFFER_DONE	0x3000006
+
+struct t40_buffer_done {
+	u32 rsvd0[2];
+	u32 y, uv;
+	u32 rsvd1[4];
+};
+
+extern void Tzn_Msca_addr_fifo_read(int sensor, int chan, u32 *y, u32 *uv);
+
+static u8 t40_done_idle[2][3];
+
+static void t40_done_fifo_trim(struct tx_isp_subdev *sd, int s, int c, u32 status)
+{
+	void __iomem *regs = BLOB(sd, T40_CORE_REGS, void __iomem *);
+	u8 *chan = BLOB(BLOB(sd, T40_CORE_PRIV, u8 *), T40_CORE_CHANS, u8 *) +
+		   (s * 3 + c) * T40_CHAN_SIZE;
+	struct t40_buffer_done done = {};
+	unsigned int n, late;
+
+	if (BLOB(chan, T40_CHAN_STATE, int) != TX_ISP_MODULE_RUNNING ||
+	    BLOB(chan, T40_CHAN_JOINT, u8) > 1)
+		return;
+
+	n = FIELD_GET(T40_MSCA_DONE_COUNT, readl(regs + T40_MSCA_DONE(s, c)));
+	if (status & BIT(c)) {
+		t40_done_idle[s][c] = 0;
+		if (n < 2)
+			return;
+		late = --n;	/* the firmware reads the newest one */
+	} else {
+		if (!(status & T40_ISP_FRAME_START))
+			return;
+		/* one frame start may fall between the address and its interrupt */
+		if (!n || !t40_done_idle[s][c]) {
+			t40_done_idle[s][c] = !!n;
+			return;
+		}
+		t40_done_idle[s][c] = 0;
+		late = n;
+	}
+
+	while (n--)
+		Tzn_Msca_addr_fifo_read(s, c, &done.y, &done.uv);
+	if (!(status & BIT(c)))
+		tx_isp_send_event_to_remote(BLOB(chan, T40_CHAN_PAD, struct tx_isp_subdev_pad *),
+					    T40_EVENT_BUFFER_DONE, &done);
+	pr_warn_ratelimited("t40-isp: channel %d: %u frame(s) without an interrupt\n",
+			    s * 3 + c, late);
+}
+
+/*
  * ---- the core's interrupt -----------------------------------------------------
  *
  * The firmware asks for its interrupt thread with every AE histogram. The
@@ -1898,6 +1977,15 @@ static irqreturn_t (*t40_core_isr_fw)(struct tx_isp_subdev *sd, u32 status, bool
 
 static irqreturn_t t40_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handled)
 {
+	void __iomem *regs = BLOB(sd, T40_CORE_REGS, void __iomem *);
+	int s, c;
+
+	for (s = 0; s < 2; s++) {
+		u32 status = readl(regs + T40_ISP_STATUS(s));
+
+		for (c = 1; status && c < 3; c++)
+			t40_done_fifo_trim(sd, s, c, status);
+	}
 	t40_core_isr_fw(sd, flags, handled);
 	return IRQ_HANDLED;
 }
