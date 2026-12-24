@@ -28,9 +28,11 @@
 #include <uapi/linux/sched/types.h>
 #include <net/net_namespace.h>
 #include <linux/clk.h>
+#include <linux/workqueue.h>
 
 #include <rmem_cache.h>
 #include <txx-funcs.h>
+#include <tx-isp-device.h>
 #include "tx-isp-abi.h"
 
 /*
@@ -475,23 +477,61 @@ int t40_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *)
  */
 #define WORK44_NO_POOL		0xffffffe0u
 
-bool t40_queue_work_44(struct work_struct *work)
+static void t40_work_reset(struct work_struct *work)
 {
 	unsigned long data = atomic_long_read(&work->data);
 
 	if (data == WORK44_NO_POOL)
 		atomic_long_set(&work->data, (unsigned long)WORK_STRUCT_NO_POOL);
+}
+
+bool t40_queue_work_44(struct work_struct *work)
+{
+	t40_work_reset(work);
 	return queue_work(system_percpu_wq, work);
 }
 
 /* the firmware only ever passes system_wq, now deprecated */
 bool t40_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work)
 {
-	unsigned long data = atomic_long_read(&work->data);
-
-	if (data == WORK44_NO_POOL)
-		atomic_long_set(&work->data, (unsigned long)WORK_STRUCT_NO_POOL);
+	t40_work_reset(work);
 	return queue_work_on(cpu, system_percpu_wq, work);
+}
+
+/*
+ * The frame works follow the attribute pointer of the active sensor, which the
+ * firmware clears when the input is deselected. The interrupts are off by then,
+ * but the works they queued last may still be pending or running. Do not flush:
+ * a waiting flip would start the stopped sensor again.
+ */
+extern struct work_struct main_fs_work, main_fd_work;
+extern struct work_struct sec_fs_work, sec_fd_work;
+extern struct tx_isp_subdev_sensor_ops t40_ispcore_sensor_ops;
+
+static struct work_struct * const t40_frame_works[] = {
+	&main_fs_work, &main_fd_work,
+	&sec_fs_work, &sec_fd_work,
+};
+
+static int (*t40_fw_sync_sensor_attr)(struct tx_isp_subdev *sd, void *arg);
+
+static int t40_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
+{
+	int i;
+
+	if (!arg) {
+		for (i = 0; i < ARRAY_SIZE(t40_frame_works); i++) {
+			t40_work_reset(t40_frame_works[i]);
+			cancel_work_sync(t40_frame_works[i]);
+		}
+	}
+	return t40_fw_sync_sensor_attr(sd, arg);
+}
+
+void t40_frame_works_init(void)
+{
+	t40_fw_sync_sensor_attr = t40_ispcore_sensor_ops.sync_sensor_attr;
+	t40_ispcore_sensor_ops.sync_sensor_attr = t40_sync_sensor_attr;
 }
 
 /* the vendor kernel's rmem carve-out, which the firmware range-checks buffers against */
