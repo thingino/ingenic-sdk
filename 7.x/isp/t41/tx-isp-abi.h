@@ -131,6 +131,7 @@ int t41_sched_setscheduler_44(struct task_struct *p, int policy, const struct sc
 int t41_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *), void *data);
 bool t41_queue_work_44(struct work_struct *work);
 bool t41_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work);
+void t41_frame_works_init(void);
 extern unsigned long t41_rmem_base, t41_rmem_size;
 void *t41_priv_kmalloc(size_t s, gfp_t gfp);
 void t41_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
