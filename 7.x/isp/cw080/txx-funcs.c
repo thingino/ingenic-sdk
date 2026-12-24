@@ -28,9 +28,11 @@
 #include <uapi/linux/sched/types.h>
 #include <net/net_namespace.h>
 #include <linux/clk.h>
+#include <linux/workqueue.h>
 
 #include <rmem_cache.h>
 #include <txx-funcs.h>
+#include <tx-isp-device.h>
 #include "tx-isp-abi.h"
 
 /*
@@ -380,23 +382,61 @@ int cw080_single_open_44(struct file *twin, int (*show)(struct seq_file *, void 
  */
 #define WORK44_NO_POOL		0xffffffe0u
 
-bool cw080_queue_work_44(struct work_struct *work)
+static void cw080_work_reset(struct work_struct *work)
 {
 	unsigned long data = atomic_long_read(&work->data);
 
 	if (data == WORK44_NO_POOL)
 		atomic_long_set(&work->data, (unsigned long)WORK_STRUCT_NO_POOL);
+}
+
+bool cw080_queue_work_44(struct work_struct *work)
+{
+	cw080_work_reset(work);
 	return queue_work(system_percpu_wq, work);
 }
 
 /* the firmware only ever passes system_wq, now deprecated */
 bool cw080_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work)
 {
-	unsigned long data = atomic_long_read(&work->data);
-
-	if (data == WORK44_NO_POOL)
-		atomic_long_set(&work->data, (unsigned long)WORK_STRUCT_NO_POOL);
+	cw080_work_reset(work);
 	return queue_work_on(cpu, system_percpu_wq, work);
+}
+
+/*
+ * The frame works follow the attribute pointer of the active sensor, which the
+ * firmware clears when the input is deselected. The interrupts are off by then,
+ * but the works they queued last may still be pending or running. Do not flush:
+ * a waiting flip would start the stopped sensor again.
+ */
+extern struct work_struct fs_work0, fs_work1, fs_work2, fs_work3;
+extern struct work_struct fd_work0, fd_work1, fd_work2, fd_work3;
+extern struct tx_isp_subdev_sensor_ops cw080_ispcore_sensor_ops;
+
+static struct work_struct * const cw080_frame_works[] = {
+	&fs_work0, &fs_work1, &fs_work2, &fs_work3,
+	&fd_work0, &fd_work1, &fd_work2, &fd_work3,
+};
+
+static int (*cw080_fw_sync_sensor_attr)(struct tx_isp_subdev *sd, void *arg);
+
+static int cw080_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
+{
+	int i;
+
+	if (!arg) {
+		for (i = 0; i < ARRAY_SIZE(cw080_frame_works); i++) {
+			cw080_work_reset(cw080_frame_works[i]);
+			cancel_work_sync(cw080_frame_works[i]);
+		}
+	}
+	return cw080_fw_sync_sensor_attr(sd, arg);
+}
+
+void cw080_frame_works_init(void)
+{
+	cw080_fw_sync_sensor_attr = cw080_ispcore_sensor_ops.sync_sensor_attr;
+	cw080_ispcore_sensor_ops.sync_sensor_attr = cw080_sync_sensor_attr;
 }
 
 /* the vendor kernel's rmem carve-out, which the firmware range-checks buffers against */

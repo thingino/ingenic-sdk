@@ -121,6 +121,7 @@ int cw080_sched_setscheduler_44(struct task_struct *p, int policy, const struct 
 int cw080_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *), void *data);
 bool cw080_queue_work_44(struct work_struct *work);
 bool cw080_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work);
+void cw080_frame_works_init(void);
 extern unsigned long cw080_rmem_base, cw080_rmem_size;
 void *cw080_priv_kmalloc(size_t s, gfp_t gfp);
 void cw080_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,

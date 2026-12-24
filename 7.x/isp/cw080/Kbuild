@@ -51,7 +51,9 @@ CW080_REDEF := \
 	--redefine-sym rmem_base=cw080_rmem_base \
 	--redefine-sym rmem_size=cw080_rmem_size \
 	--redefine-sym filp_open=cw080_filp_open \
-	--redefine-sym filp_close=cw080_filp_close
+	--redefine-sym filp_close=cw080_filp_close \
+	--redefine-sym ispcore_sensor_ops=cw080_ispcore_sensor_ops \
+	--globalize-symbol=cw080_ispcore_sensor_ops
 
 # 4.4.94's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same six symbols in the native format.
