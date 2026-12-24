@@ -269,10 +269,27 @@ static int isp_enable_dma_transfer(struct tx_isp_frame_channel *chan, int onoff)
 	return 0;
 }
 
+/* give a bank the next queued buffer; 0 if there is none */
+static int isp_configure_bank(struct tx_isp_core_device *core, struct tx_isp_frame_channel *chan, unsigned char bank_id)
+{
+	struct frame_channel_buffer *buf = pop_buffer_fifo(&chan->fifo);
+
+	if (buf == NULL)
+		return 0;
+	if (core->vflip_state) {
+		isp_set_buffer_address_vflip_enable(chan, buf, bank_id);
+	} else {
+		isp_set_buffer_address_vflip_disable(chan, buf, bank_id);
+	}
+	chan->vflip_flag[bank_id] = core->vflip_state;
+	chan->bank_flag[bank_id] = 1;
+	chan->banks_addr[bank_id] = buf->addr;
+	return 1;
+}
+
 static int isp_configure_base_addr(struct tx_isp_core_device *core)
 {
 	struct tx_isp_frame_channel *chan;
-	struct frame_channel_buffer *buf;
 	unsigned int hw_dma = 0;
 	unsigned char current_bank = 0;
 	unsigned char bank_id = 0;
@@ -286,20 +303,9 @@ static int isp_configure_base_addr(struct tx_isp_core_device *core)
 			/* The begin pointer is next bank. */
 			for (i = 0, bank_id = current_bank; i < chan->usingbanks; i++, bank_id++) {
 				bank_id = bank_id % chan->usingbanks;
-				if (chan->bank_flag[bank_id] == 0) {
-					buf = pop_buffer_fifo(&chan->fifo);
-					if (buf != NULL) {
-						if (core->vflip_state) {
-							isp_set_buffer_address_vflip_enable(chan, buf, bank_id);
-						} else {
-							isp_set_buffer_address_vflip_disable(chan, buf, bank_id);
-						}
-						chan->vflip_flag[bank_id] = core->vflip_state;
-						chan->bank_flag[bank_id] = 1;
-						chan->banks_addr[bank_id] = buf->addr;
-					} else
-						break;
-				}
+				if (chan->bank_flag[bank_id] == 0 &&
+				   !isp_configure_bank(core, chan, bank_id))
+					break;
 			}
 		}
 	}
@@ -354,7 +360,7 @@ static inline void cleanup_chan_banks(struct tx_isp_frame_channel *chan)
 
 #define ISP_CHAN_DMA_STAT (1<<16)
 #define ISP_CHAN_DMA_ACTIVE (1<<16)
-static inline void isp_core_update_addr(struct tx_isp_frame_channel *chan)
+static inline void isp_core_update_addr(struct tx_isp_core_device *core, struct tx_isp_frame_channel *chan)
 {
 	frame_chan_vdev_t *video = &chan->video;
 	struct v4l2_format *output = &(video->attr.output);
@@ -423,8 +429,10 @@ static inline void isp_core_update_addr(struct tx_isp_frame_channel *chan)
 		chan->bank_flag[bank_id] = 0;
 	}
 
+	/* the frame end, which fills the banks, may be handled after this */
 	next_bank = (current_bank + 1) % chan->usingbanks;
-	if (chan->bank_flag[next_bank] != 1) {
+	if (chan->bank_flag[next_bank] != 1 &&
+	   (chan->state != TX_ISP_STATE_RUN || !isp_configure_bank(core, chan, next_bank))) {
 		isp_enable_channel(chan);
 	}
 	return;
@@ -462,14 +470,14 @@ static int isp_core_interrupt_service_routine(struct v4l2_subdev *sd, u32 status
 						if (isr_func[i])
 							isr_func[APICAL_IRQ_FRAME_WRITER_FR](isr_param[APICAL_IRQ_FRAME_WRITER_FR]);
 						chan = &core->chans[ISP_FR_VIDEO_CHANNEL];
-						isp_core_update_addr(chan);
+						isp_core_update_addr(core, chan);
 						isp_modify_dma_direction(chan);
 						break;
 					case APICAL_IRQ_FRAME_WRITER_DS:
 						if (isr_func[i])
 							isr_func[APICAL_IRQ_FRAME_WRITER_DS](isr_param[APICAL_IRQ_FRAME_WRITER_DS]);
 						chan = &core->chans[ISP_DS1_VIDEO_CHANNEL];
-						isp_core_update_addr(chan);
+						isp_core_update_addr(core, chan);
 						isp_modify_dma_direction(chan);
 						break;
 					case APICAL_IRQ_FRAME_WRITER_DS2:
@@ -477,7 +485,7 @@ static int isp_core_interrupt_service_routine(struct v4l2_subdev *sd, u32 status
 							isr_func[i](isr_param[i]);
 						#if TX_ISP_EXIST_DS2_CHANNEL
 						chan = &core->chans[ISP_DS2_VIDEO_CHANNEL];
-						isp_core_update_addr(chan);
+						isp_core_update_addr(core, chan);
 						isp_modify_dma_direction(chan);
 						#endif
 						break;
