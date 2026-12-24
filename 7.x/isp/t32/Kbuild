@@ -40,7 +40,9 @@ T32_REDEF := \
 	--redefine-sym rmem_size=t32_rmem_size \
 	--redefine-sym strncpy=t32_strncpy \
 	--redefine-sym arch_sync_dma_for_device=t32_arch_sync_dma_for_device \
-	--redefine-sym dma_sync_single_for_device=t32_dma_sync_single_for_device
+	--redefine-sym dma_sync_single_for_device=t32_dma_sync_single_for_device \
+	--redefine-sym ispcore_sensor_ops=t32_ispcore_sensor_ops \
+	--globalize-symbol=t32_ispcore_sensor_ops
 
 # 5.15's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same six symbols in the native format.

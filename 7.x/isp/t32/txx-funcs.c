@@ -26,9 +26,11 @@
 #include <linux/sched.h>
 #include <net/net_namespace.h>
 #include <linux/clk.h>
+#include <linux/workqueue.h>
 
 #include <rmem_cache.h>
 #include <txx-funcs.h>
+#include <tx-isp-device.h>
 #include "tx-isp-abi.h"
 
 /*
@@ -371,6 +373,42 @@ bool t32_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_stru
 {
 	t32_work_reset(work);
 	return queue_work_on(cpu, wq, work);
+}
+
+/*
+ * The frame works follow the attribute pointer of the active sensor, which the
+ * firmware clears when the input is deselected. The interrupts are off by then,
+ * but the works they queued last may still be pending or running. Do not flush:
+ * a waiting flip would start the stopped sensor again.
+ */
+extern struct work_struct fs_work0, fs_work1, fs_work2, fs_work3;
+extern struct work_struct fd_work0, fd_work1, fd_work2, fd_work3;
+extern struct tx_isp_subdev_sensor_ops t32_ispcore_sensor_ops;
+
+static struct work_struct * const t32_frame_works[] = {
+	&fs_work0, &fs_work1, &fs_work2, &fs_work3,
+	&fd_work0, &fd_work1, &fd_work2, &fd_work3,
+};
+
+static int (*t32_fw_sync_sensor_attr)(struct tx_isp_subdev *sd, void *arg);
+
+static int t32_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
+{
+	int i;
+
+	if (!arg) {
+		for (i = 0; i < ARRAY_SIZE(t32_frame_works); i++) {
+			t32_work_reset(t32_frame_works[i]);
+			cancel_work_sync(t32_frame_works[i]);
+		}
+	}
+	return t32_fw_sync_sensor_attr(sd, arg);
+}
+
+void t32_frame_works_init(void)
+{
+	t32_fw_sync_sensor_attr = t32_ispcore_sensor_ops.sync_sensor_attr;
+	t32_ispcore_sensor_ops.sync_sensor_attr = t32_sync_sensor_attr;
 }
 
 /* the vendor kernel's rmem carve-out, which the firmware range-checks buffers against */

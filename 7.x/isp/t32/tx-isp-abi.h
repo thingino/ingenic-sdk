@@ -115,6 +115,7 @@ void t32___iounmap_44(const volatile void __iomem *addr);
 int t32_single_open_44(struct file *twin, int (*show)(struct seq_file *, void *), void *data);
 bool t32_queue_work_44(struct work_struct *work);
 bool t32_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_struct *work);
+void t32_frame_works_init(void);
 extern unsigned long t32_rmem_base, t32_rmem_size;
 void *t32_priv_kmalloc(size_t s, gfp_t gfp);
 void t32_priv_kfree(void *p);
