@@ -62,6 +62,7 @@
 #include <tx-isp-debug.h>
 #include <soc/gpio.h>
 #include "tx-isp-abi.h"
+#include "../irq-sync.h"
 
 #define BLOB(base, off, type)	(*(type *)((u8 *)(base) + (off)))
 
@@ -506,6 +507,7 @@ void __private_spin_lock_irqsave(spinlock_t *lock, unsigned long *flags)
 static void priv_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 {
 	spin_unlock_irqrestore(lock, flags);
+	isp_sync_irqs();
 }
 
 void private_spin_lock_init(spinlock_t *lock)
@@ -1328,7 +1330,7 @@ static struct jz_driver_common_interfaces private_funcs = {
 	/* interrupt interface */
 	.priv_request_threaded_irq = request_threaded_irq,
 	.priv_enable_irq = enable_irq,
-	.priv_disable_irq = disable_irq,
+	.priv_disable_irq = isp_disable_irq,
 	.priv_free_irq = priv_free_irq,
 
 	/* lock and mutex interface */

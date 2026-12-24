@@ -61,6 +61,7 @@
 #include <tx-isp-device.h>
 #include <soc/gpio.h>
 #include "tx-isp-abi.h"
+#include "../irq-sync.h"
 
 #define BLOB(base, off, type)	(*(type *)((u8 *)(base) + (off)))
 
@@ -492,6 +493,7 @@ static void priv_spin_lock_irqsave(spinlock_t *lock, unsigned long *flags)
 static void priv_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 {
 	spin_unlock_irqrestore(lock, flags);
+	isp_sync_irqs();
 }
 
 static void priv_spin_lock_init(spinlock_t *lock)
@@ -1290,7 +1292,7 @@ int private_request_threaded_irq(unsigned int irq, irq_handler_t handler,
 	return request_threaded_irq(irq, handler, thread_fn, flags, name, dev);
 }
 void private_enable_irq(unsigned int irq) { enable_irq(irq); }
-void private_disable_irq(unsigned int irq) { disable_irq(irq); }
+void private_disable_irq(unsigned int irq) { isp_disable_irq(irq); }
 PRIVV(free_irq, (unsigned int irq, void *dev_id), (irq, dev_id))
 
 void __private_spin_lock_irqsave(spinlock_t *lock, unsigned long *flags)
