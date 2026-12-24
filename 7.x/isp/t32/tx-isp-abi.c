@@ -43,6 +43,7 @@
 #include <linux/completion.h>
 #include <linux/capability.h>
 #include <linux/sched.h>
+#include <linux/bitfield.h>
 #include <linux/bug.h>
 #include <linux/dcache.h>
 #include <linux/of.h>
@@ -1617,6 +1618,67 @@ static void t32_pins_put(void)
 	}
 }
 
+/*
+ * ---- frames whose interrupt got lost ------------------------------------------
+ *
+ * The scaler queues the address of each finished frame in a FIFO per channel.
+ * With one sensor the firmware's handler takes one entry per "channel done"
+ * and hands on the buffer it started first. When two frames end before the
+ * handler runs, an entry and a buffer stay behind until the channel restarts:
+ * with two buffers that is every other frame lost. So hand on a buffer for
+ * each entry but the last, which is the firmware's.
+ *
+ * With several sensors it empties the FIFO at each frame and uses the buffer
+ * again.
+ */
+#define T32_CORE_PRIV		0x118	/* in the core's subdev */
+#define T32_CORE_CHANS		0x46c	/* in the core's private data */
+#define T32_CORE_SENSORS	0x4ac	/* in the core's private data: int */
+#define T32_CHAN_SIZE		0x11c
+#define T32_CHAN_STATE		0x80	/* enum tx_isp_module_state */
+
+#define T32_CHAN_DONE		0x30038
+#define T32_MSCA_DONE(c)	(0xf013c + (c) * 0x100)
+#define T32_MSCA_DONE_COUNT	GENMASK(11, 8)
+
+extern struct tx_isp_subdev_core_ops t32_core_ops;
+extern u32 system_reg_read(u32 reg);
+extern int ispcore_channel_framedone_process(struct tx_isp_subdev *sd, u32 sensor, u32 chan);
+
+static irqreturn_t (*t32_core_isr_fw)(struct tx_isp_subdev *sd, u32 status, bool *handled);
+
+static irqreturn_t t32_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handled)
+{
+	u8 *priv = BLOB(sd, T32_CORE_PRIV, u8 *);
+	u8 *chans = BLOB(priv, T32_CORE_CHANS, u8 *);
+	u32 done = 0;
+	int c;
+
+	if (BLOB(priv, T32_CORE_SENSORS, int) == 1)
+		done = system_reg_read(T32_CHAN_DONE);
+	for (c = 0; c < 3; c++) {
+		unsigned int n, late;
+
+		if (!(done & BIT(c)) ||
+		    BLOB(chans + c * T32_CHAN_SIZE, T32_CHAN_STATE, int) != TX_ISP_MODULE_RUNNING)
+			continue;
+		n = FIELD_GET(T32_MSCA_DONE_COUNT, system_reg_read(T32_MSCA_DONE(c)));
+		if (n < 2)
+			continue;
+		for (late = n - 1; late; late--)
+			ispcore_channel_framedone_process(sd, 0, c);
+		pr_warn_ratelimited("t32-isp: channel %d: %u frame(s) without an interrupt\n",
+				    c, n - 1);
+	}
+	return t32_core_isr_fw(sd, flags, handled);
+}
+
+static void t32_core_isr_init(void)
+{
+	t32_core_isr_fw = t32_core_ops.interrupt_service_routine;
+	t32_core_ops.interrupt_service_routine = t32_core_isr;
+}
+
 void tx_isp_abi_exit(void)
 {
 	int i;
@@ -1692,6 +1754,7 @@ int tx_isp_abi_init(void)
 		}
 		t32_clk_lookups[i] = cl;
 	}
+	t32_core_isr_init();
 	return 0;
 
 err:
