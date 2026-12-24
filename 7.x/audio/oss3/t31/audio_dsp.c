@@ -14,6 +14,7 @@
 #include <linux/bug.h>
 #include <linux/io.h>
 #include <linux/list.h>
+#include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/delay.h>
 
@@ -46,6 +47,21 @@ static dma_addr_t pipe_dma_pos(struct audio_pipe *pipe, unsigned int buffersize)
 	 * dma_tracer loops forever or past the fragments array.
 	 */
 	return pipe->paddr + (buffersize - state.residue) % buffersize;
+}
+
+/*
+ * libimp's recording thread ends for good on a single error. So when no data
+ * came in time, wait again while the DMA still runs, up to this many times.
+ */
+#define MIC_TIMEOUTS	10
+
+static bool dsp_mic_runs(struct audio_route *route, dma_addr_t *last)
+{
+	dma_addr_t pos = pipe_dma_pos(route->pipe, route->manage.buffersize);
+	bool moved = pos != *last;
+
+	*last = pos;
+	return route->state == AUDIO_BUSY_STATE && moved && !fatal_signal_pending(current);
 }
 
 static void dsp_cyclic_dma_callback(void *data)
@@ -1275,6 +1291,8 @@ static long dsp_get_mic_stream(struct audio_dsp_device *dsp, enum auido_route_in
 	struct dsp_data_fragment *fragment = NULL;
 	struct dsp_data_fragment *aec_fragment = NULL;
 	unsigned long time = 0;
+	unsigned int timeouts = 0;
+	dma_addr_t pos = 0;
 	long ret = AUDIO_SUCCESS;
 
 	ai_route = &(dsp->routes[index]);
@@ -1375,6 +1393,10 @@ again:
 		mutex_unlock(&ai_route->mlock);
 		time = wait_for_completion_timeout(&ai_route->done_completion, msecs_to_jiffies(800));
 		if(!time){
+			mutex_lock(&ai_route->mlock);
+			if (++timeouts < MIC_TIMEOUTS && dsp_mic_runs(ai_route, &pos))
+				goto again;
+			mutex_unlock(&ai_route->mlock);
 			audio_err_print("get mic timeout!\n");
 			ret = -ETIMEDOUT;
 			goto exit;
@@ -1402,6 +1424,8 @@ static long dsp_get_ai_stream_k(struct audio_dsp_device *dsp, enum auido_route_i
 	struct dsp_data_fragment *fragment, *aec_fragment;
 	unsigned int dma_tracer, io_tracer, cnt, i = 0;
 	unsigned long time;
+	unsigned int timeouts = 0;
+	dma_addr_t pos = 0;
 	long ret = AUDIO_SUCCESS;
 
 	mutex_lock(&ai_route->stream_mlock);
@@ -1458,8 +1482,10 @@ again:
 		time = wait_for_completion_timeout(&ai_route->done_completion,
 						   msecs_to_jiffies(800));
 		if (!time) {
-			ret = -ETIMEDOUT;
 			mutex_lock(&ai_route->mlock);
+			if (++timeouts < MIC_TIMEOUTS && dsp_mic_runs(ai_route, &pos))
+				goto again;
+			ret = -ETIMEDOUT;
 			goto out;
 		}
 		mutex_lock(&ai_route->mlock);
