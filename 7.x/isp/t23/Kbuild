@@ -52,7 +52,9 @@ T23_REDEF := \
 	--redefine-sym __copy_user=__raw_copy_to_user \
 	--redefine-sym getrawmonotonic64=ktime_get_raw_ts64 \
 	--redefine-sym __div64_32=t23_div64_32_44 \
-	--globalize-symbol=tevent_info
+	--globalize-symbol=tevent_info \
+	--redefine-sym ispcore_sensor_ops=t23_ispcore_sensor_ops \
+	--globalize-symbol=t23_ispcore_sensor_ops
 
 # tx-isp-fwc.c and tx-isp-fwc-tun.c (tx-isp-fwc-tun-ms.c for the multi-sensor
 # firmware) take over the five firmware functions that read addr_limit through

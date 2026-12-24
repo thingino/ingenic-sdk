@@ -22,6 +22,7 @@ static int __init tx_isp_module_init(void)
 
 	if (ret)
 		return ret;
+	t23_frame_works_init();
 	ret = t23_fwc_install();
 	if (!ret)
 		ret = tx_isp_init();

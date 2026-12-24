@@ -1,6 +1,7 @@
 #include <linux/debugfs.h>
 #include <linux/module.h>
 #include <tx-isp-debug.h>
+#include <tx-isp-device.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <linux/timekeeping.h>
@@ -159,16 +160,60 @@ int private_schedule_hrtimeout(ktime_t *ex, const enum hrtimer_mode mode)
  * .data; 7.x would read that as a pool id. Rebuild them on first use,
  * keeping the function the firmware put there.
  */
-bool private_schedule_work(struct work_struct *work)
+static void t23_work_reset(struct work_struct *work)
 {
 	if ((u32)work->data.counter == WORK_DATA_310_STATIC) {
 		work_func_t fn = work->func;
 
 		INIT_WORK(work, fn);
 	}
+}
+
+bool private_schedule_work(struct work_struct *work)
+{
+	t23_work_reset(work);
 	return schedule_work(work);
 }
 
+/*
+ * The frame works follow the attribute pointer of the active sensor, which the
+ * firmware clears when the input is deselected. The interrupts are off by then,
+ * but the works they queued last may still be pending or running. Do not flush:
+ * a waiting flip would start the stopped sensor again.
+ */
+extern struct work_struct fs_work;
+#ifdef CONFIG_MULTI_SENSOR
+extern struct work_struct fd_work;
+#endif
+extern struct tx_isp_subdev_sensor_ops t23_ispcore_sensor_ops;
+
+static struct work_struct * const t23_frame_works[] = {
+	&fs_work,
+#ifdef CONFIG_MULTI_SENSOR
+	&fd_work,
+#endif
+};
+
+static int (*t23_fw_sync_sensor_attr)(struct tx_isp_subdev *sd, void *arg);
+
+static int t23_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
+{
+	int i;
+
+	if (!arg) {
+		for (i = 0; i < ARRAY_SIZE(t23_frame_works); i++) {
+			t23_work_reset(t23_frame_works[i]);
+			cancel_work_sync(t23_frame_works[i]);
+		}
+	}
+	return t23_fw_sync_sensor_attr(sd, arg);
+}
+
+void t23_frame_works_init(void)
+{
+	t23_fw_sync_sensor_attr = t23_ispcore_sensor_ops.sync_sensor_attr;
+	t23_ispcore_sensor_ops.sync_sensor_attr = t23_sync_sensor_attr;
+}
 
 void private_do_gettimeofday(struct timeval *tv)
 {
