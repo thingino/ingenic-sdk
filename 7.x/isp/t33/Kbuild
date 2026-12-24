@@ -47,6 +47,10 @@ T33_REDEF := \
 	--redefine-sym ispcore_sensor_ops=t33_ispcore_sensor_ops \
 	--globalize-symbol=t33_ispcore_sensor_ops
 
+# tx-isp-abi.c wraps the core's interrupt handler, through its ops table.
+T33_REDEF += --redefine-sym ispcore_subdev_core_ops=t33_core_ops --globalize-symbol=t33_core_ops \
+	     --globalize-symbol=ispcore_channel_framedone_process
+
 # 5.15's 8-byte __ksymtab entries and their strings: tx-isp-exports.c
 # exports the same six symbols in the native format.
 T33_STRIP := -R '___ksymtab+*' -R '.rel___ksymtab+*' -R __ksymtab_strings \
