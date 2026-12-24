@@ -200,8 +200,8 @@ static void dsp_workqueue_handle(struct work_struct *work)
 
 #if 1
 	/* ao */
-	if(ao_route){
-		mutex_lock(&ao_route->mlock);
+	/* the speaker's enable and disable hold the lock for long: do not stall the microphone */
+	if(ao_route && mutex_trylock(&ao_route->mlock)){
 //		printk("dsp_workqueue_handle: ao_route->manage.io_tracer = %u, ao_route->manage.dma_tracer = %u, ao_route->manage.new_dma_tracer = %u\n",ao_route->manage.io_tracer, ao_route->manage.dma_tracer, ao_route->manage.new_dma_tracer);
 		if(ao_route->state == AUDIO_BUSY_STATE){
 			io_late = 0;
