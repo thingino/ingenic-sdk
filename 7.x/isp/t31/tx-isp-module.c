@@ -25,6 +25,7 @@ static int __init tx_isp_module_init(void)
 
 	if (ret)
 		return ret;
+	t31_frame_works_init();
 	ret = t31_fwc_install();
 	if (!ret)
 		ret = fwc_fch_install();

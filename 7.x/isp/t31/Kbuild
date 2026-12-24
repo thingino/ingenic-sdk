@@ -33,7 +33,9 @@ T31_REDEF := \
 	--redefine-sym class_destroy=t31_class_destroy_310 \
 	--redefine-sym device_destroy=t31_device_destroy_310 \
 	--redefine-sym __copy_user=__raw_copy_to_user \
-	--globalize-symbol=tevent_info
+	--globalize-symbol=tevent_info \
+	--redefine-sym ispcore_sensor_ops=t31_ispcore_sensor_ops \
+	--globalize-symbol=t31_ispcore_sensor_ops
 
 # tx-isp-fwc.c takes over the firmware functions that read kernel objects by
 # 3.10 offset. Static ones are renamed t31fw_* and made global so the slot

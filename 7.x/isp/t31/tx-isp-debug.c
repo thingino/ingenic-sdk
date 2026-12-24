@@ -1,6 +1,7 @@
 #include <linux/debugfs.h>
 #include <linux/module.h>
 #include <tx-isp-debug.h>
+#include <tx-isp-device.h>
 #include <linux/vmalloc.h>
 #include <linux/workqueue.h>
 #include <linux/timekeeping.h>
@@ -102,16 +103,45 @@ int private_schedule_hrtimeout(ktime_t *ex, const enum hrtimer_mode mode)
  * .data; 7.x would read that as a pool id. Rebuild them on first use,
  * keeping the function the firmware put there.
  */
-bool private_schedule_work(struct work_struct *work)
+static void t31_work_reset(struct work_struct *work)
 {
 	if ((u32)work->data.counter == WORK_DATA_310_STATIC) {
 		work_func_t fn = work->func;
 
 		INIT_WORK(work, fn);
 	}
+}
+
+bool private_schedule_work(struct work_struct *work)
+{
+	t31_work_reset(work);
 	return schedule_work(work);
 }
 
+/*
+ * The frame work follows the attribute pointer of the active sensor, which the
+ * firmware clears when the input is deselected. The interrupts are off by then,
+ * but the work they queued last may still be pending or running.
+ */
+extern struct work_struct fs_work;
+extern struct tx_isp_subdev_sensor_ops t31_ispcore_sensor_ops;
+
+static int (*t31_fw_sync_sensor_attr)(struct tx_isp_subdev *sd, void *arg);
+
+static int t31_sync_sensor_attr(struct tx_isp_subdev *sd, void *arg)
+{
+	if (!arg) {
+		t31_work_reset(&fs_work);
+		cancel_work_sync(&fs_work);
+	}
+	return t31_fw_sync_sensor_attr(sd, arg);
+}
+
+void t31_frame_works_init(void)
+{
+	t31_fw_sync_sensor_attr = t31_ispcore_sensor_ops.sync_sensor_attr;
+	t31_ispcore_sensor_ops.sync_sensor_attr = t31_sync_sensor_attr;
+}
 
 void private_do_gettimeofday(struct timeval *tv)
 {

@@ -90,5 +90,6 @@ void t31_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
 struct timespec;
 void t31_priv_getrawmonotonic(struct timespec *ts);
 struct net *t31_priv_get_init_net(void);
+void t31_frame_works_init(void);
 
 #endif
