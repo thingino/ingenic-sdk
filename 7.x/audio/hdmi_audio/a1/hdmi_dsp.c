@@ -1025,7 +1025,7 @@ static int hdmi_dsp_probe(struct platform_device *pdev)
 	__i2s_disable_underrun_intr();
 	__i2s_disable_transmit_intr();
 	__i2s_disable_receive_intr();
-	__i2s_send_rfirst();
+	__i2s_send_lfirst();
 
 	//__i2s_play_lastsample();
 	__i2s_play_zero();
