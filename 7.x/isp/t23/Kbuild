@@ -41,6 +41,7 @@ T23_REDEF := \
 	--redefine-sym cdev_init=t23_cdev_init_310 \
 	--redefine-sym cdev_del=t23_cdev_del_310 \
 	--redefine-sym class_destroy=t23_class_destroy_310 \
+	--redefine-sym private_ktime_set=t23_ktime_set_310 \
 	--redefine-sym device_destroy=t23_device_destroy_310 \
 	--redefine-sym clk_get=t23_clk_get_44 \
 	--redefine-sym clk_set_parent=t23_clk_set_parent_44 \

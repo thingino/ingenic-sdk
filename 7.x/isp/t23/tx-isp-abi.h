@@ -78,6 +78,7 @@ void t23_irq_restore_310(unsigned long flags);
 struct class *t23_class_create_310(struct module *owner, const char *name,
 				   struct lock_class_key *key);
 void t23_class_destroy_310(struct class *c);
+ktime_t *t23_ktime_set_310(ktime_t *ret, long secs, unsigned long nsecs);
 struct clk *t23_clk_get_44(struct device *dev, const char *id);
 int t23_clk_set_parent_44(struct clk *clk, struct clk *parent);
 void t23_warn_slowpath_null_44(const char *file, int line);

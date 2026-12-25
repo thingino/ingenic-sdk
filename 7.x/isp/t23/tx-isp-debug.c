@@ -141,6 +141,13 @@ ktime_t private_ktime_set(const long secs, const unsigned long nsecs)
 	return ktime_set(secs, nsecs);
 }
 
+/* ktime_t was a union for the firmware: the caller passes the place for the result */
+ktime_t *t23_ktime_set_310(ktime_t *ret, long secs, unsigned long nsecs)
+{
+	*ret = ktime_set(secs, nsecs);
+	return ret;
+}
+
 void private_set_current_state(unsigned int state)
 {
 	__set_current_state(state);
