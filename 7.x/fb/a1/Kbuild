@@ -21,7 +21,8 @@ FB_REDEF := \
 	--redefine-sym __ioremap=ioremap_a1 \
 	--redefine-sym __iounmap=iounmap_a1 \
 	--redefine-sym remap_pfn_range=remap_pfn_range_a1 \
-	--redefine-sym cancel_work_sync=cancel_work_sync_a1
+	--redefine-sym cancel_work_sync=cancel_work_sync_a1 \
+	--redefine-sym ipu_start_job=ipu_start_job_a1
 
 # 4.4's 8-byte __ksymtab entries and their strings, and the debug info the
 # firmware carries (4.4's type layouts, not this kernel's).

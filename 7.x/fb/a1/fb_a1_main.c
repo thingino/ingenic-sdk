@@ -25,8 +25,12 @@ static unsigned int gui_ramsize = 1920 * 1080 * 2;
 module_param(gui_ramsize, int, 0444);
 static unsigned int cursor_ramsize = 128 * 128 * 2;
 module_param(cursor_ramsize, int, 0444);
-/* the vendor default is 3840x2160x2: a contiguous 16 MB that 7.x's page allocator does not give (4 MB at most); compress mode is off */
-static unsigned int comp_ramsize = 1920 * 1080;
+/*
+ * Also the target when the picture is scaled to the output size: a 1080p output
+ * with 16 bits per pixel here, the vendor has 3840x2160x2. More than 4 MB needs
+ * a kernel with a larger CONFIG_ARCH_FORCE_MAX_ORDER.
+ */
+static unsigned int comp_ramsize = 1920 * 1080 * 2;
 module_param(comp_ramsize, int, 0444);
 static unsigned int comp_en;
 module_param(comp_en, int, 0444);
@@ -191,6 +195,30 @@ void cancel_work_sync_a1(void *work44)
 
 	if (tw)
 		cancel_work_sync(&tw->w);
+}
+
+/* ---- scaling and compression by the IPU ---------------------------------------------- */
+struct a1_ipu_buf {
+	u32 width, height, stride, format, phys, virt, size;
+};
+
+int ipu_start_job(void *src, void *dst, void *mode);
+int ipu_start_job_a1(struct a1_ipu_buf *src, struct a1_ipu_buf *dst, u32 *mode);
+
+/*
+ * The firmware scales to whatever the output size is without a look at the size
+ * of the buffer: the IPU then writes over the memory behind it.
+ */
+int ipu_start_job_a1(struct a1_ipu_buf *src, struct a1_ipu_buf *dst, u32 *mode)
+{
+	u64 need = (u64)dst->stride * dst->height;
+
+	if (!mode[0] && need > dst->size) {
+		pr_err_ratelimited("fb: scaling to %ux%u needs comp_ramsize=%llu, it is %u\n",
+				   dst->width, dst->height, need, dst->size);
+		return -ENOSPC;
+	}
+	return ipu_start_job(src, dst, mode);
 }
 
 /* ---- dma memory: always the framebuffer's own device -------------------------------- */
