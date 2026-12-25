@@ -38,6 +38,7 @@
 #include <linux/workqueue.h>
 
 /* vpu_work_lock(): the JPEG encoder and the decoder never run at the same time */
+#include "../../rmem/rmem_cache.h"
 #include "../../vpu/a1/soc_vpu_a1.h"
 #include "vdec_a1_rec.h"
 
@@ -94,6 +95,7 @@
 #define CACHE_E			0x204
 
 #define CMD_RREG(n, reg)	(0x16U << 27 | (n) << 16 | (reg))
+#define CMD_WREG		(0x01U << 27)
 #define CMD_JMP			(0x19U << 27)
 #define CMD_JMP_READY		BIT(26)
 #define CMD_OP_MASK		GENMASK(31, 27)
@@ -223,6 +225,10 @@ enum vdec_buf_state {
 	BUF_DONE,
 };
 
+static bool sync_output = true;
+module_param(sync_output, bool, 0644);
+MODULE_PARM_DESC(sync_output, "drop a picture's old lines from the CPU's cache before decoding it (default); 0 for a display-only system");
+
 struct vdec_file;
 
 struct vdec_buf {
@@ -242,6 +248,7 @@ struct vdec {
 	resource_size_t phys;
 	int irq;
 	struct clk *clk;
+	phys_addr_t rmem, rmem_size;	/* 0: no cached mapping to look after */
 	u32 core_id, build_id, cache_id;
 	u32 hw_id;
 	struct miscdevice misc;
@@ -647,6 +654,80 @@ static void vdec_look(struct timer_list *t)
 		wake_up_all(&vdec->done_wait);
 }
 
+/* the raster output of the decoder's two post-processors, core registers */
+static const unsigned int vdec_outputs[] = { 320, 342 };
+
+#define OUT_E			0		/* bit 0 */
+#define OUT_LUMA		6
+#define OUT_CHROMA		8
+#define OUT_STRIDES		9		/* luma << 16 | chroma, bytes */
+#define OUT_SIZE		12		/* width << 16 | height */
+#define OUT_REGS		13
+
+static bool vdec_in_rmem(struct vdec *vdec, u32 phys, u32 len)
+{
+	return len && phys >= vdec->rmem && len <= vdec->rmem_size &&
+	       phys - vdec->rmem <= vdec->rmem_size - len;
+}
+
+/*
+ * rmem.ko maps the pictures cacheable for libimp, as the vendor kernels do, and
+ * libimp's IMP_VDEC_GetFrame() leaves the cache alone: without this a CPU
+ * reader gets lines of the picture that was in the buffer before.
+ *
+ * The buffer is clean, only the CPU's reads brought it in. The L1 caches go as
+ * a whole, a line at a time through the picture takes ten times as long. The
+ * L2 does not: filling it again costs more than the walk.
+ */
+static void vdec_sync_output(struct vdec *vdec, unsigned int id, u32 size)
+{
+	const u32 *words = vdec_buf_words(vdec, &vdec->bufs[id]);
+	u32 count = size / 4;
+	u32 i, n, k, regs, first, height, luma, chroma;
+	unsigned long start;
+
+	for (i = 0; i < count; i += n) {
+		u32 w = words[i];
+
+		switch (w & CMD_OP_MASK) {
+		case CMD_WREG:
+			regs = (w >> 16) & 0x7ff;
+			n = round_up(1 + regs, 2);
+			if ((w & 0xffff) < VDEC_CORE || i + 1 + regs > count)
+				break;
+			first = ((w & 0xffff) - VDEC_CORE) / 4;
+			for (k = 0; k < ARRAY_SIZE(vdec_outputs); k++) {
+				const u32 *out = &words[i + 1] + vdec_outputs[k] - first;
+
+				if (first > vdec_outputs[k] ||
+				    vdec_outputs[k] + OUT_REGS > first + regs || !(out[OUT_E] & 1))
+					continue;
+				height = out[OUT_SIZE] & 0xffff;
+				luma = (out[OUT_STRIDES] >> 16) * height;
+				chroma = (out[OUT_STRIDES] & 0xffff) * DIV_ROUND_UP(height, 2);
+				if (!vdec_in_rmem(vdec, out[OUT_LUMA], luma) ||
+				    !vdec_in_rmem(vdec, out[OUT_CHROMA], chroma))
+					continue;
+				preempt_disable();
+				r4k_blast_dcache();	/* both cores, see rmem_cache.h */
+				preempt_enable();
+				start = CKSEG0ADDR(out[OUT_LUMA]);
+				blast_scache_range(start, start + luma);
+				start = CKSEG0ADDR(out[OUT_CHROMA]);
+				blast_scache_range(start, start + chroma);
+				__sync();
+			}
+			break;
+		case CMD_RREG(0, 0):
+		case CMD_JMP:
+			n = 4;
+			break;
+		default:
+			n = 2;
+		}
+	}
+}
+
 static bool vdec_is_reserved(struct vdec *vdec, struct vdec_file *file, unsigned int id)
 {
 	bool ret;
@@ -995,6 +1076,8 @@ static long vdec_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EINVAL;
 		vdec_rec_commands(vdec->rec, p.buf_id,
 				  vdec_buf_words(vdec, &vdec->bufs[p.buf_id]), p.size);
+		if (sync_output)
+			vdec_sync_output(vdec, p.buf_id, p.size);
 		return vdec_run(vdec, file, p.buf_id, p.size);
 	}
 	case VDEC_IOC_WAIT: {
@@ -1184,6 +1267,9 @@ static int vdec_probe(struct platform_device *pdev)
 	if (!vdec->pool || !vdec->status || !vdec->vcmd_mem)
 		return -ENOMEM;
 
+	if (!rmem_cache_supported() || ingenic_rmem_region(&vdec->rmem, &vdec->rmem_size) ||
+	    vdec->rmem + vdec->rmem_size > SZ_512M)
+		vdec->rmem_size = 0;
 	vdec->rec = vdec_rec_init(dev);
 	ret = devm_request_irq(dev, vdec->irq, vdec_irq, 0, dev_name(dev), vdec);
 	if (ret)
