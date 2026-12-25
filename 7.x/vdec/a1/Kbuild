@@ -4,7 +4,7 @@
 obj-m += vdec.o
 
 ifneq ($(CONFIG_INGENIC_VDEC_VENDOR),y)
-vdec-objs := vdec_a1.o
+vdec-objs := vdec_a1.o vdec_a1_rec.o
 else
 # CONFIG_INGENIC_VDEC_VENDOR=y: the decoder firmware of vendor SDK 1.7.0 (built
 # for the 4.4.94 kernel) plus the adapter that lets it run on Linux 7.x.

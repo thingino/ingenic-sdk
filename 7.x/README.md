@@ -77,7 +77,9 @@ the symbols the sensor drivers use. The objcopy steps are in each `Kbuild`.
 The A1's video decoder, `vdec.ko` (`/dev/vdec`), is a driver of our own, after
 VeriSilicon's MIT/GPL one, with the interface of the A1's libimp 1.7.0. The
 vendor firmware and its adapter, which it replaces, still build with
-`CONFIG_INGENIC_VDEC_VENDOR=y`.
+`CONFIG_INGENIC_VDEC_VENDOR=y`. `/sys/kernel/debug/a1-vdec/` records every
+command buffer libimp hands to the decoder when it is switched on, see
+`vdec/a1/tools/vdec-rec.py`.
 
 Layout: `isp/<soc>`, `vpu/<soc>`, `avpu/t31`, `sensor-src/<soc>` per SoC;
 `ipu`, `rmem`, `logger` shared by all; `audio/oss2` shared by the T10, T20,

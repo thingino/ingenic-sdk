@@ -39,6 +39,7 @@
 
 /* vpu_work_lock(): the JPEG encoder and the decoder never run at the same time */
 #include "../../vpu/a1/soc_vpu_a1.h"
+#include "vdec_a1_rec.h"
 
 /* the blocks of the decoder, offsets in its register space */
 #define VDEC_VCMD		0x0000
@@ -244,6 +245,7 @@ struct vdec {
 	u32 core_id, build_id, cache_id;
 	u32 hw_id;
 	struct miscdevice misc;
+	struct vdec_rec *rec;
 
 	u32 *pool;
 	dma_addr_t pool_dma;
@@ -340,6 +342,9 @@ static void vdec_buf_done(struct vdec *vdec, struct vdec_buf *buf, enum vdec_sta
 	buf->state = BUF_DONE;
 	buf->status = status;
 	vdec->done_count++;
+	vdec_rec_done(vdec->rec, vdec_buf_id(vdec, buf), status,
+		      vdec->status + STATUS_OF(VDEC_CORE) + vdec_buf_id(vdec, buf) * STATUS_SIZE,
+		      STATUS_SIZE);
 	vdec_buf_passed(vdec, buf->prev);
 	buf->prev = NULL;
 
@@ -640,6 +645,16 @@ static void vdec_look(struct timer_list *t)
 	spin_unlock_irqrestore(&vdec->lock, flags);
 	if (done)
 		wake_up_all(&vdec->done_wait);
+}
+
+static bool vdec_is_reserved(struct vdec *vdec, struct vdec_file *file, unsigned int id)
+{
+	bool ret;
+
+	spin_lock_irq(&vdec->lock);
+	ret = vdec->bufs[id].state == BUF_RESERVED && vdec->bufs[id].owner == file;
+	spin_unlock_irq(&vdec->lock);
+	return ret;
 }
 
 /* hand a buffer with its commands in place to the sequencer */
@@ -976,6 +991,10 @@ static long vdec_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		p.core_id = 0;
 		if (copy_to_user(uarg, &p, sizeof(p)))
 			return -EFAULT;
+		if (p.size > BUF_SIZE || !vdec_is_reserved(vdec, file, p.buf_id))
+			return -EINVAL;
+		vdec_rec_commands(vdec->rec, p.buf_id,
+				  vdec_buf_words(vdec, &vdec->bufs[p.buf_id]), p.size);
 		return vdec_run(vdec, file, p.buf_id, p.size);
 	}
 	case VDEC_IOC_WAIT: {
@@ -1165,6 +1184,7 @@ static int vdec_probe(struct platform_device *pdev)
 	if (!vdec->pool || !vdec->status || !vdec->vcmd_mem)
 		return -ENOMEM;
 
+	vdec->rec = vdec_rec_init(dev);
 	ret = devm_request_irq(dev, vdec->irq, vdec_irq, 0, dev_name(dev), vdec);
 	if (ret)
 		return ret;
