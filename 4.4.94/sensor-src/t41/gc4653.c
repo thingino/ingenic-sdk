@@ -677,7 +677,7 @@ static int gc4653_setting_select(struct tx_isp_subdev *sd, int deboot)
                 wsize = &gc4653_win_sizes[0];
                 gc4653_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
                 gc4653_attr.max_dgain = 0;
-                gc4653_attr.max_again = 409243;
+                gc4653_attr.max_again = 393216;
                 gc4653_attr.min_integration_time = 2;
                 gc4653_attr.max_integration_time = 1920 - 1;
                 gc4653_attr.total_width = 3000;

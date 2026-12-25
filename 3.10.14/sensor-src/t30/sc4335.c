@@ -922,7 +922,7 @@ static int sensor_probe(struct i2c_client *client,
 	/*
 	  convert sensor-gain into isp-gain,
 	*/
-	sensor_attr.max_again = 261773;
+	sensor_attr.max_again = 260651;
 	sensor_attr.max_dgain = 0;
 
 	sd = &sensor->sd;
