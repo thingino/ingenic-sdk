@@ -74,6 +74,11 @@ semantics changed since 3.10/4.4 to translators, replaces the firmware
 functions that read kernel structures by old offsets with C, and re-exports
 the symbols the sensor drivers use. The objcopy steps are in each `Kbuild`.
 
+The A1's video decoder, `vdec.ko` (`/dev/vdec`), is a driver of our own, after
+VeriSilicon's MIT/GPL one, with the interface of the A1's libimp 1.7.0. The
+vendor firmware and its adapter, which it replaces, still build with
+`CONFIG_INGENIC_VDEC_VENDOR=y`.
+
 Layout: `isp/<soc>`, `vpu/<soc>`, `avpu/t31`, `sensor-src/<soc>` per SoC;
 `ipu`, `rmem`, `logger` shared by all; `audio/oss2` shared by the T10, T20,
 T21 and T30; `audio/oss3/t23`, `audio/oss3/t31`, `audio/oss3/t32`, `audio/oss3/t40`, `audio/oss3/t41` and `audio/oss3/a1` (different vendor driver

@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0
-# vdec.ko: the A1 VC8000D decoder firmware of vendor SDK 1.7.0 (built for the
-# 4.4.94 kernel) plus the adapter that lets it run on Linux 7.x. The module
-# keeps the vendor's name: libimp's init scripts load "vdec".
+# vdec.ko: the A1's VC8000D decoder for libimp. The module keeps the vendor's
+# name: libimp's init scripts load "vdec".
+obj-m += vdec.o
+
+ifneq ($(CONFIG_INGENIC_VDEC_VENDOR),y)
+vdec-objs := vdec_a1.o
+else
+# CONFIG_INGENIC_VDEC_VENDOR=y: the decoder firmware of vendor SDK 1.7.0 (built
+# for the 4.4.94 kernel) plus the adapter that lets it run on Linux 7.x.
 ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations -Wno-unused-function
 ccflags-$(CONFIG_INGENIC_VO_TRACE) += -DCONFIG_INGENIC_VO_TRACE
 ccflags-$(CONFIG_INGENIC_VDEC_SELFTEST) += -DCONFIG_INGENIC_VDEC_SELFTEST
 
 vdec-objs := vdec_a1_main.o vdec-fw.o
-obj-m += vdec.o
 
 # the vendor firmware is built -mnan=legacy; the module's own objects follow the kernel
 ldflags-y += --no-warn-mismatch
@@ -76,3 +81,4 @@ $(obj)/vdec-fw.o: $(src)/$(VDEC_FW) $(src)/tools/retarget.py FORCE
 	$(call if_changed,vdecfw)
 
 targets += vdec-fw.o
+endif

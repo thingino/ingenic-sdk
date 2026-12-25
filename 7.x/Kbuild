@@ -18,7 +18,8 @@
 #   CONFIG_INGENIC_AUDIO   audio.ko, oss2 or oss3 (CONFIG_INGENIC_AUDIO_VARIANT)
 #   CONFIG_INGENIC_HDMI_AUDIO  hdmi_audio.ko (a1 only), /dev/dsp_hdmi_audio
 #   CONFIG_INGENIC_FB      fb.ko (a1 only)
-#   CONFIG_INGENIC_VDEC    vdec.ko (a1 only)
+#   CONFIG_INGENIC_VDEC    vdec.ko (a1 only); CONFIG_INGENIC_VDEC_VENDOR=y builds
+#                          the vendor firmware instead of our driver
 #   CONFIG_INGENIC_VO      vo.ko (a1 only)
 #   CONFIG_INGENIC_AIP     ingenic-aip.ko (t41 and a1)
 #   CONFIG_INGENIC_SOC_NNA soc-nna.ko (t40, t41 and a1), /dev/soc-nna
