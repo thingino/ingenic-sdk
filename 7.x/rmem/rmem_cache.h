@@ -14,7 +14,9 @@
  * so the index bits are the same for the user and the KSEG0 address: every
  * line that holds the data is found. The L2 is physically indexed.
  *
- * Needs a single CPU (no IPI for the cache ops) and a 512 MB-or-lower range.
+ * No IPI on the two cores of an XBurst2: hit and index ops on the L1 D-cache
+ * reach the other core's, too (measured on T40, T41 and A1, with the other
+ * core's interrupts off). The range must be below 512 MB.
  */
 #ifndef RMEM_CACHE_H
 #define RMEM_CACHE_H
@@ -31,7 +33,7 @@
 #include <asm/pgtable-bits.h>
 #include <asm/r4kcache.h>
 
-/* the T41's two cores share the coherence the kernel's own dma sync relies on */
+/* the hardware does what an IPI would, see above */
 #if defined(CONFIG_SMP) && !defined(CONFIG_INGENIC_XBURST2_SMP)
 #error "rmem_cache.h runs cache ops on the local CPU only"
 #endif
@@ -97,8 +99,7 @@ static inline bool rmem_cache_blast_all(size_t len)
 {
 	struct cpuinfo_mips *c = &cpu_data[0];
 
-	/* the index ops reach the local CPU's L1 only */
-	if (IS_ENABLED(CONFIG_SMP) || len < c->dcache.waysize * c->dcache.ways)
+	if (len < c->dcache.waysize * c->dcache.ways)
 		return false;
 	if (rmem_cache_has_l2()) {
 		if (len < c->scache.waysize * c->scache.ways ||
@@ -112,6 +113,9 @@ static inline bool rmem_cache_blast_all(size_t len)
 			blast_scache32();
 		else
 			blast_scache64();
+		/* what the other core has read from the L2 in between */
+		if (IS_ENABLED(CONFIG_SMP))
+			r4k_blast_dcache();
 	}
 	preempt_enable();
 	return true;
@@ -165,7 +169,9 @@ static inline int rmem_cache_sync_phys(phys_addr_t pa, size_t len,
 	if (dir != DMA_FROM_DEVICE) {
 		if (len >= cpu_data[0].dcache.waysize * cpu_data[0].dcache.ways) {
 			/* cheaper than a hit op per line */
+			preempt_disable();
 			r4k_blast_dcache();
+			preempt_enable();
 			rmem_cache_chunked(rmem_cache_wbinv_l2, start, end);
 		} else {
 			rmem_cache_chunked(rmem_cache_wbinv, start, end);
