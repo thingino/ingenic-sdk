@@ -53,6 +53,7 @@ void t31_irq_restore_310(unsigned long flags);
 struct class *t31_class_create_310(struct module *owner, const char *name,
 				   struct lock_class_key *key);
 void t31_class_destroy_310(struct class *c);
+ktime_t *t31_ktime_set_310(ktime_t *ret, long secs, unsigned long nsecs);
 void t31_device_destroy_310(struct class *c, dev_t devt);
 void *t31_dev_get_drvdata_310(const struct device *dev);
 void t31_kfree_skb_310(struct sk_buff *skb);

@@ -31,6 +31,7 @@ T31_REDEF := \
 	--redefine-sym cdev_init=t31_cdev_init_310 \
 	--redefine-sym cdev_del=t31_cdev_del_310 \
 	--redefine-sym class_destroy=t31_class_destroy_310 \
+	--redefine-sym private_ktime_set=t31_ktime_set_310 \
 	--redefine-sym device_destroy=t31_device_destroy_310 \
 	--redefine-sym __copy_user=__raw_copy_to_user \
 	--globalize-symbol=tevent_info \
