@@ -43,6 +43,7 @@
 #include <linux/completion.h>
 #include <linux/capability.h>
 #include <linux/sched.h>
+#include <linux/semaphore.h>
 #include <linux/bitfield.h>
 #include <linux/bug.h>
 #include <linux/dcache.h>
@@ -1657,9 +1658,38 @@ void tx_isp_abi_exit(void)
 	}
 }
 
+/*
+ * The firmware sets its semaphores up itself, with 5.15's list head where the
+ * first waiter is now: a head that points to itself is no waiter.
+ */
+static struct semaphore *t33_sem(struct semaphore *sem)
+{
+	void *head = &sem->first_waiter;
+
+	cmpxchg(&sem->first_waiter, head, NULL);
+	return sem;
+}
+
+void t33_up_44(struct semaphore *sem)
+{
+	up(t33_sem(sem));
+}
+
+int t33_down_timeout_44(struct semaphore *sem, long timeout)
+{
+	return down_timeout(t33_sem(sem), timeout);
+}
+
+/* the lock of /proc/tisp, initialised in the firmware's .data */
+extern struct mutex t33_proclock;
+
 int tx_isp_abi_init(void)
 {
 	int i, ret;
+
+	BUILD_BUG_ON(sizeof(struct semaphore) > 12);
+	BUILD_BUG_ON(sizeof(struct mutex) > 12);
+	mutex_init(&t33_proclock);
 
 	/* the layouts the 5.15 firmware objects were built with (5.15.170, PRJ008_goat_defconfig) */
 	BUILD_BUG_ON(sizeof(struct platform_device) != 304);

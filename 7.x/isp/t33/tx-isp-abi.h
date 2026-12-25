@@ -7,6 +7,7 @@
 #include <linux/time64.h>
 #include <linux/dma-direction.h>
 
+struct semaphore;
 struct cdev;
 struct device;
 struct file_operations;
@@ -76,6 +77,8 @@ void *t33_kmem_cache_alloc_44(void *cache, gfp_t gfp);
 struct class *t33_class_create_44(struct module *owner, const char *name,
 				   struct lock_class_key *key);
 void t33_class_destroy_44(struct class *c);
+void t33_up_44(struct semaphore *sem);
+int t33_down_timeout_44(struct semaphore *sem, long timeout);
 struct clk *t33_clk_get_44(struct device *dev, const char *id);
 int t33_clk_set_parent_44(struct clk *clk, struct clk *parent);
 void t33_warn_slowpath_null_44(const char *file, int line);
