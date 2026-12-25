@@ -10,6 +10,7 @@
 #include <linux/poll.h>
 #include <linux/io.h>
 #include <linux/delay.h>
+#include <linux/semaphore.h>
 #include <rmem_cache.h>
 
 #include "soc_vpu.h"
@@ -44,23 +45,31 @@ struct soc_channel *soc_channel = NULL;
 #define VC8KD_SYNC
 #ifdef VC8KD_SYNC
 DEFINE_MUTEX(vpu_send_mutex);
-DEFINE_MUTEX(vpu_work_mutex);
+
+/*
+ * Not a mutex: the decoder takes it for its first picture and gives it back
+ * when the last one is done, from another thread or the interrupt handler.
+ */
+static DEFINE_SEMAPHORE(vpu_work_sem, 1);
 
 void vpu_work_lock(void)
 {
-	mutex_lock(&vpu_work_mutex);
+	down(&vpu_work_sem);
 }
 EXPORT_SYMBOL(vpu_work_lock);
 
 void vpu_work_unlock(void)
 {
-	mutex_unlock(&vpu_work_mutex);
+	up(&vpu_work_sem);
 }
 EXPORT_SYMBOL(vpu_work_unlock);
 
 int vpu_work_is_locked(void)
 {
-	return mutex_is_locked(&vpu_work_mutex);
+	if (down_trylock(&vpu_work_sem))
+		return 1;
+	up(&vpu_work_sem);
+	return 0;
 }
 EXPORT_SYMBOL(vpu_work_is_locked);
 #endif
