@@ -7,6 +7,7 @@
 #include <linux/time64.h>
 #include <linux/dma-direction.h>
 
+struct semaphore;
 struct cdev;
 struct miscdevice;
 struct task_struct;
@@ -73,6 +74,8 @@ void *cw080_kmem_cache_alloc_44(void *cache, gfp_t gfp);
 struct class *cw080_class_create_44(struct module *owner, const char *name,
 				   struct lock_class_key *key);
 void cw080_class_destroy_44(struct class *c);
+void cw080_up_44(struct semaphore *sem);
+int cw080_down_timeout_44(struct semaphore *sem, long timeout);
 struct clk *cw080_clk_get_44(struct device *dev, const char *id);
 int cw080_clk_set_parent_44(struct clk *clk, struct clk *parent);
 void cw080_warn_slowpath_null_44(const char *file, int line);

@@ -39,6 +39,9 @@ CW080_REDEF := \
 	--redefine-sym cdev_init=cw080_cdev_init_44 \
 	--redefine-sym cdev_del=cw080_cdev_del_44 \
 	--redefine-sym class_destroy=cw080_class_destroy_44 \
+	--redefine-sym up=cw080_up_44 \
+	--redefine-sym down_timeout=cw080_down_timeout_44 \
+	--redefine-sym procLock=cw080_proclock --globalize-symbol=cw080_proclock \
 	--redefine-sym device_destroy=cw080_device_destroy_44 \
 	--redefine-sym clk_get=cw080_clk_get_44 \
 	--redefine-sym clk_set_parent=cw080_clk_set_parent_44 \
