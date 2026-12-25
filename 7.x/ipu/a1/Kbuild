@@ -1,6 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0
-# ipu-a1.ko: the A1 IPU firmware of vendor SDK 1.7.0 (built for the 4.4.94
-# kernel) plus the adapter that lets it run on Linux 7.x.
+# ipu-a1.ko, /dev/ipu for libimp and ipu_start_job() for fb.ko.
+#
+# By default the open driver, ipu_a1_open.c. CONFIG_A1_IPU_VENDOR=y builds the
+# vendor SDK 1.7.0 firmware (libipu-firmware, built for the 4.4.94 kernel)
+# with the adapter that lets it run on Linux 7.x instead: the same module name
+# and the same user ABI, kept until the open driver is proven on the board.
+
+CONFIG_A1_IPU_VENDOR ?= n
+
+ifneq ($(CONFIG_A1_IPU_VENDOR),y)
+
+ccflags-y += -I$(src)
+
+ipu-a1-objs := ipu_a1_open.o
+obj-m += ipu-a1.o
+
+else
 
 ccflags-y += -Wno-missing-prototypes -Wno-missing-declarations
 
@@ -41,3 +56,5 @@ $(obj)/ipu-fw.o: $(src)/$(IPU_FW) FORCE
 	$(call if_changed,ipufw)
 
 targets += ipu-fw.o
+
+endif
