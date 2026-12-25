@@ -31,6 +31,9 @@ T32_REDEF := \
 	--redefine-sym cdev_init=t32_cdev_init_44 \
 	--redefine-sym cdev_del=t32_cdev_del_44 \
 	--redefine-sym class_destroy=t32_class_destroy_44 \
+	--redefine-sym up=t32_up_44 \
+	--redefine-sym down_timeout=t32_down_timeout_44 \
+	--redefine-sym procLock=t32_proclock --globalize-symbol=t32_proclock \
 	--redefine-sym device_destroy=t32_device_destroy_44 \
 	--redefine-sym clk_get=t32_clk_get_44 \
 	--redefine-sym clk_set_parent=t32_clk_set_parent_44 \
