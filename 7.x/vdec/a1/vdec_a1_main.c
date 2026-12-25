@@ -29,6 +29,9 @@ static int vdec_virq;
 #define A1_VDEC_LEGACY_IRQ	50
 #define A1_IRQ_XLATE(i)		((i) == A1_VDEC_LEGACY_IRQ ? vdec_virq : (i))
 
+/* this firmware hands over the flags' address here, the display's and the IPU's do not */
+#define A1_IRQRESTORE_BY_POINTER
+
 #include "../../a1abi/a1abi.h"
 
 /* the firmware's entry points and data */

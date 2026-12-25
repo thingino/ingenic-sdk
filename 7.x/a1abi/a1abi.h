@@ -415,10 +415,17 @@ void __private_spin_lock_irqsave(spinlock_t *l, unsigned long *flags)
 	spin_lock_irqsave(l, *flags);
 }
 
+#ifdef A1_IRQRESTORE_BY_POINTER
+void private_spin_unlock_irqrestore(spinlock_t *l, unsigned long *flags)
+{
+	spin_unlock_irqrestore(l, *flags);
+}
+#else
 void private_spin_unlock_irqrestore(spinlock_t *l, unsigned long flags)
 {
 	spin_unlock_irqrestore(l, flags);
 }
+#endif
 
 void private_spin_lock_init(spinlock_t *l)
 {
