@@ -199,6 +199,16 @@ static long vpu_start_vpu(struct device *dev, const struct channel_node * const 
 #if 1
 	struct jz_vpu *vpu = dev_get_drvdata(dev);
 	struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
+	unsigned long slock_flag = 0;
+
+	/*
+	 * Forget the previous job (as the helix driver of kernel 3.10 does): a completion
+	 * or status left by a late or error interrupt must not end this job.
+	 */
+	spin_lock_irqsave(&vpu->slock, slock_flag);
+	reinit_completion(&vpu->done);
+	vpu->status = 0;
+	spin_unlock_irqrestore(&vpu->slock, slock_flag);
 
 	if (cnode->n_flag == 1) {
 		vpu_start_ncu(vpu,cnode->ncu_addr);
@@ -263,10 +273,19 @@ static long vpu_start_vpu(struct device *dev, const struct channel_node * const 
 static long vpu_wait_complete(struct device *dev, struct channel_node * const cnode)
 {
 	long ret = 0;
+	bool hw_error;
 	struct jz_vpu *vpu = dev_get_drvdata(dev);
 
-hard_vpu_wait_restart:
-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	/*
+	 * One bounded, killable wait (as in the kernel 3.10 driver): the interruptible
+	 * wait restarted with the full timeout on every signal.  An error
+	 * interrupt completes the wait as well (the handler masks all sources,
+	 * no end of frame follows) and is reported as a failure.
+	 */
+	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	hw_error = (ret > 0) && !(vpu->status & VPU_STAT_ENDF);
+	if (hw_error)
+		ret = 0;
 	if (ret > 0) {
 		ret = 0;
 		if ((cnode->codecdir & (1 << 16)) == 0) {
@@ -283,10 +302,22 @@ hard_vpu_wait_restart:
 
 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete\n", current->tgid, current->pid);
 	} else if (ret == -ERESTARTSYS) {
-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
-		goto hard_vpu_wait_restart;
+		/*
+		 * The wait is killable, so only a fatal signal gets here (the
+		 * rest is the timeout branch).  Also stop the core: it may still be
+		 * writing into buffers that are released when the task exits.
+		 */
+		dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
+		if (vpu_reset(dev) < 0) {
+			dev_warn(dev, "vpu reset failed\n");
+		}
+		vpu->bslen = 0;
+		ret = -EINTR;
 	} else {
-		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+		if (hw_error)
+			dev_warn(dev, "[%d:%d] vpu error interrupt, status = %x\n", current->tgid, current->pid, vpu->status);
+		else
+			dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_VPU_STAT));
 		dev_warn(dev, "aux_stat = %x\n", vpu_readl(vpu,REG_VPU_AUX_STAT));
 		dev_warn(dev, "ret = %ld\n", ret);
@@ -416,6 +447,9 @@ static irqreturn_t vpu_interrupt(int irq, void *dev)
 			vpu->bslen = 0;
 			vpu->status = vpu_stat;
 			vpu->cmpx = 0;
+			/* all sources are masked: end the wait with the error now
+			 * instead of letting it run into the timeout */
+			complete(&vpu->done);
 		}
 	} else {
 		if(vpu_readl(vpu,REG_VPU_AUX_STAT) & AUX_STAT_MIRQP) {
