@@ -15,6 +15,7 @@
 #include "helix.h"
 
 #include "soc_vpu_a1.h"
+#include "rmem_cache.h"
 
 //#define DUMP_HELIX_REG
 
@@ -34,7 +35,12 @@ struct jz_vpu_helix {
 	unsigned int        bslen;
 	void __iomem        *cpm;
 	unsigned int        cmpx;
+	u32                 *task;
+	dma_addr_t          task_dma;
 };
+
+/* a task is at most this many {value, VDMA_ACFG word} entries */
+#define HELIX_TASK_ENTRIES	4096
 
 #define CPM_SRBC0	0xf0
 #define CPM_OPCR	0x34
@@ -165,9 +171,49 @@ void helix_show_internal_state(struct jz_vpu_helix *vpu)
 }
 #endif
 
+/*
+ * The task at pa is a list of register writes, a value and a VDMA_ACFG word
+ * each, up to the entry that has VDMA_ACFG_TERM. The engine runs whatever it
+ * finds there: picture data in its place sets it off on addresses of its own,
+ * and the next read of one of its registers then stops every CPU of the SoC.
+ * Take a copy that is checked as it is made, and run the copy: the task's
+ * owner and the decoder can write to rmem until the engine has read it.
+ */
+static bool helix_task_copy(struct jz_vpu_helix *vpu, phys_addr_t pa)
+{
+	phys_addr_t base, size;
+	const u32 *src;
+	size_t max, i;
+
+	if (pa & 7 || ingenic_rmem_region(&base, &size) || pa < base || pa - base >= size)
+		return false;
+
+	max = min_t(size_t, HELIX_TASK_ENTRIES, (size - (pa - base)) / 8);
+	src = phys_to_virt(pa);
+	for (i = 0; i < max; i++) {
+		u32 acfg = READ_ONCE(src[2 * i + 1]);
+
+		if (!(acfg & VDMA_ACFG_VLD))
+			return false;
+		vpu->task[2 * i] = READ_ONCE(src[2 * i]);
+		vpu->task[2 * i + 1] = acfg;
+		if (acfg & VDMA_ACFG_TERM)
+			return true;
+	}
+
+	return false;
+}
+
 static long vpu_start(struct device *dev, const struct channel_node * const cnode)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+
+	if (!helix_task_copy(vpu, cnode->dma_addr)) {
+		dev_err_ratelimited(dev, "[%d:%d] the task at 0x%08x is not a task list, not started\n",
+				    current->tgid, current->pid, (unsigned int)cnode->dma_addr);
+		return -EINVAL;
+	}
+	wmb();
 	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
 
 #ifdef DUMP_HELIX_REG
@@ -182,7 +228,7 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 /*	vpu_writel(vpu, REG_VDMA_TASKRG, VDMA_ACFG_DHA(cnode->dma_addr)
 			| VDMA_ACFG_RUN);
 */
-	vpu_writel(vpu, REG_VDMA_TASKRG_T21, VDMA_ACFG_DHA(cnode->dma_addr)
+	vpu_writel(vpu, REG_VDMA_TASKRG_T21, VDMA_ACFG_DHA(vpu->task_dma)
 			| VDMA_ACFG_RUN);
 	dev_dbg(vpu->vpu.dev, "[%d:%d] start vpu\n", current->tgid, current->pid);
 
@@ -378,6 +424,11 @@ static int vpu_probe(struct platform_device *pdev)
 	vpu->clk = devm_clk_get(&pdev->dev, "gate_jpeg");
 	if (IS_ERR(vpu->clk)) {
 		ret = PTR_ERR(vpu->clk);
+		goto err_cpm;
+	}
+	vpu->task = dmam_alloc_coherent(&pdev->dev, HELIX_TASK_ENTRIES * 8, &vpu->task_dma, GFP_KERNEL);
+	if (!vpu->task) {
+		ret = -ENOMEM;
 		goto err_cpm;
 	}
 	ret = clk_prepare_enable(vpu->clk_vc8000d);
