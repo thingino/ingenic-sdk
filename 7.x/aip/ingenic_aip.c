@@ -230,6 +230,14 @@ static long jz_aip_alloc_chainbuf(struct jz_aip *aip, unsigned long arg)
 	struct jz_aip_chainbuf *buf = aip->chainbuf;
 	struct jz_aip_chainbuf tagged;
 
+	mutex_lock(&aip->mlock);
+	if (!buf->vaddr)
+		buf->vaddr = dma_alloc_coherent(aip->dev, buf->size,
+						(dma_addr_t *)&buf->paddr, GFP_KERNEL);
+	mutex_unlock(&aip->mlock);
+	if (!buf->vaddr)
+		return -ENOMEM;
+
 	if (aip->info->chainbuf_tag) {
 		tagged = *buf;
 		tagged.vaddr = (void *)AIP_T41_CHAINBUF_TAG;
@@ -449,23 +457,16 @@ static int jz_aip_setup(struct platform_device *pdev, struct resource *res,
 	}
 	aip->chainbuf = buf;
 	buf->size = info->chainbuf_size[idx];
-	buf->vaddr = dma_alloc_coherent(&pdev->dev, buf->size, (dma_addr_t *)&buf->paddr, GFP_KERNEL);
-	if (!buf->vaddr) {
-		ret = -ENOMEM;
-		goto err_buf;
-	}
 
 	ret = misc_register(&aip->mdev);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "request aip misc device failed!\n");
-		goto err_dma;
+		goto err_buf;
 	}
 
 	*out = aip;
 	return 0;
 
-err_dma:
-	dma_free_coherent(&pdev->dev, buf->size, buf->vaddr, (dma_addr_t)buf->paddr);
 err_buf:
 	kfree(buf);
 err_irq:
