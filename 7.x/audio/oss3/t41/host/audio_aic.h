@@ -80,7 +80,9 @@ struct audio_aic_device {
 #define MAX_SAMPLE_BYTES 2    //every sample is 2 bytes
 #define MAX_SAMPLE_CHANNEL 2  //max record or replay channel is 2
 #define FRAGMENT_CNT 64
-#define SND_DSP_DMA_BUFFER_SIZE (960*2*2*FRAGMENT_CNT)
+#define SND_DSP_DMA_BUFFER_SIZE (160*2*2*FRAGMENT_CNT)
+/* mono, but as many fragments as the microphone: up to 64 of 48 kHz with a DMIC */
+#define SND_AEC_DMA_BUFFER_SIZE (480*2*2*FRAGMENT_CNT)
 
 #define AFMT_0     0x00000000
 //#define AFMT_U8    0x00000001

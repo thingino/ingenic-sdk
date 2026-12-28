@@ -383,7 +383,8 @@ static int pipe_request_dma(struct audio_pipe *pipe, struct device *dev)
 	}
 
 	if (samplerate == 0)
-		pipe->reservesize = PAGE_ALIGN(SND_DSP_DMA_BUFFER_SIZE);
+		pipe->reservesize = PAGE_ALIGN(pipe->dma_type == INGENIC_DMA_REQ_AEC ?
+					       SND_AEC_DMA_BUFFER_SIZE : SND_DSP_DMA_BUFFER_SIZE);
 	else
 		pipe->reservesize = PAGE_ALIGN(samplerate/100*MAX_SAMPLE_BYTES*MAX_SAMPLE_CHANNEL*64);
 	pipe->vaddr = dma_alloc_noncoherent(dev, pipe->reservesize, &pipe->paddr, ddir, GFP_KERNEL);
