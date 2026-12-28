@@ -243,6 +243,7 @@ static int soc_nna_sync_user(unsigned long addr, size_t len,
 			n = min(stop - addr, PAGE_SIZE - off);
 
 			if (vma->vm_flags & VM_PFNMAP) {
+				unsigned long pfn;
 				struct follow_pfnmap_args args = {
 					.vma = vma,
 					.address = addr,
@@ -250,8 +251,10 @@ static int soc_nna_sync_user(unsigned long addr, size_t len,
 
 				if (follow_pfnmap_start(&args))
 					continue;
-				ret = rmem_cache_sync_phys(PFN_PHYS(args.pfn) + off, n, dir);
+				pfn = args.pfn;
+				/* the flush may sleep, the page table lock may not be held */
 				follow_pfnmap_end(&args);
+				ret = rmem_cache_sync_phys(PFN_PHYS(pfn) + off, n, dir);
 			} else {
 				struct page *page;
 
