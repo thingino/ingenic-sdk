@@ -138,14 +138,23 @@ void t41_alloc_free_all(void)
  * unload freed are still contiguous, and handed out from there: on a 64 MB
  * board a reload that asked for them at the start of the video found no
  * contiguous pages and ended in a NULL dereference inside the firmware.
+ *
+ * The two small blocks are the scratch tables of tisp_msca_normalized(),
+ * which the firmware asks private_vmalloc() for with interrupts off, from
+ * the stream start of every channel; allocating there can sleep. They are
+ * kept apart from the others: the firmware also keeps a private_kmalloc()
+ * block of 1028 bytes for good.
  */
 static struct {
 	size_t size;
+	bool vm;	/* for private_vmalloc(), not private_kmalloc() */
 	void *p;
 	bool used;
 } t41_pool[] = {
 	{ .size = 62796 },
 	{ .size = 131072 },
+	{ .size = 132, .vm = true },
+	{ .size = 1028, .vm = true },
 };
 static DEFINE_SPINLOCK(t41_pool_lock);
 
@@ -171,20 +180,22 @@ void t41_pool_exit(void)
 	}
 }
 
-static void *t41_pool_take(size_t s)
+void *t41_pool_take(size_t s, bool vm)
 {
+	unsigned long flags;
 	void *p = NULL;
 	unsigned int i;
 
-	spin_lock(&t41_pool_lock);
+	spin_lock_irqsave(&t41_pool_lock, flags);
 	for (i = 0; i < ARRAY_SIZE(t41_pool); i++) {
-		if (t41_pool[i].size == s && t41_pool[i].p && !t41_pool[i].used) {
+		if (t41_pool[i].size == s && t41_pool[i].vm == vm && t41_pool[i].p &&
+		    !t41_pool[i].used) {
 			t41_pool[i].used = true;
 			p = t41_pool[i].p;
 			break;
 		}
 	}
-	spin_unlock(&t41_pool_lock);
+	spin_unlock_irqrestore(&t41_pool_lock, flags);
 
 	return p;
 }
@@ -192,10 +203,11 @@ static void *t41_pool_take(size_t s)
 /* true when @p is a pool block: it goes back to the pool, not to kfree() */
 bool t41_pool_give(const void *p)
 {
+	unsigned long flags;
 	bool ours = false;
 	unsigned int i;
 
-	spin_lock(&t41_pool_lock);
+	spin_lock_irqsave(&t41_pool_lock, flags);
 	for (i = 0; i < ARRAY_SIZE(t41_pool); i++) {
 		if (p && t41_pool[i].p == p) {
 			t41_pool[i].used = false;
@@ -203,7 +215,7 @@ bool t41_pool_give(const void *p)
 			break;
 		}
 	}
-	spin_unlock(&t41_pool_lock);
+	spin_unlock_irqrestore(&t41_pool_lock, flags);
 
 	return ours;
 }
@@ -211,7 +223,7 @@ bool t41_pool_give(const void *p)
 void *t41_priv_kmalloc(size_t s, gfp_t gfp)
 {
 	gfp_t g = t41_gfp_from_44(gfp);
-	void *addr = t41_pool_take(s);
+	void *addr = t41_pool_take(s, false);
 
 	if (addr) {
 		pr_info_once("t41-isp: %zu byte request served from the reserved block\n", s);

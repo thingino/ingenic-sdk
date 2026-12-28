@@ -1643,13 +1643,25 @@ int private_kthread_stop(struct task_struct *k) { return kthread_stop(k); }
 
 void *private_vmalloc(unsigned long size)
 {
+	bool atomic = irqs_disabled() || in_atomic();
+	void *p;
+
 	if (!size)
 		return NULL;
-	return t41_alloc_track_ext(size >= PAGE_SIZE ? vmalloc(size) : kmalloc(size, GFP_KERNEL));
+	p = t41_pool_take(size, true);
+	if (!p) {
+		if (atomic)
+			pr_warn_once("t41-isp: %lu byte request with interrupts off is not in the reserved set\n", size);
+		p = size >= PAGE_SIZE && !atomic ? vmalloc(size) :
+		    kmalloc(size, atomic ? GFP_ATOMIC : GFP_KERNEL);
+	}
+	return t41_alloc_track_ext(p);
 }
 void private_vfree(const void *addr)
 {
 	if (!t41_alloc_untrack(addr))
+		return;
+	if (t41_pool_give(addr))
 		return;
 	if (is_vmalloc_addr(addr))
 		vfree(addr);

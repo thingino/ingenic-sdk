@@ -123,6 +123,7 @@ void t41_alloc_free_all(void);
 void t41_pool_init(void);
 void t41_pool_exit(void);
 bool t41_pool_give(const void *p);
+void *t41_pool_take(size_t s, bool vm);
 void *t41_alloc_track_ext(void *p);
 u32 t41___div64_32(u64 *n, u32 base);
 extern unsigned long t41_mips_io_port_base;
