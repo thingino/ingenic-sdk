@@ -213,8 +213,8 @@ static struct regval_list os04d10_init_regs_2560_1440_25fps_mipi[] = {
         {0xfd, 0x01},
         {0x03, 0x00},
         {0x04, 0x04},
-        {0x05, 0x01},
-        {0x06, 0x29},
+        {0x05, 0x00},
+        {0x06, 0x01},
         {0x24, 0xff},
         {0x02, 0x01},
         {0x42, 0x5a},
@@ -351,7 +351,7 @@ static struct tx_isp_sensor_win_setting os04d10_win_sizes[] = {
 	{
 		.width		= 2560,
 		.height		= 1440,
-		.fps		= 25 << 16 | 1,
+		.fps		= 30 << 16 | 1,
 		.mbus_code	= TISP_VI_FMT_SBGGR10_1X10,
 		.colorspace	= TISP_COLORSPACE_SRGB,
 		.regs 		= os04d10_init_regs_2560_1440_25fps_mipi,
@@ -622,8 +622,8 @@ static int os04d10_set_fps(struct tx_isp_subdev *sd, int fps)
 
 	switch(sensor->info.default_boot){
 	case 0:
-		sclk = 814 * 1769 * 25;
-		max_fps = TX_SENSOR_MAX_FPS_25;
+		sclk = 814 * 1472 * 30;
+		max_fps = TX_SENSOR_MAX_FPS_30;
 		break;
 	default:
 		ISP_ERROR("Now we do not support this framerate!!!\n");
@@ -736,11 +736,11 @@ static int sensor_attr_check(struct tx_isp_subdev *sd)
 		memcpy(&(os04d10_attr.mipi), &os04d10_mipi, sizeof(os04d10_mipi));
 		os04d10_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
 		os04d10_attr.dbus_type = TX_SENSOR_DATA_INTERFACE_MIPI;
-		os04d10_attr.max_integration_time_native = 1769 - 9;
-		os04d10_attr.integration_time_limit = 1769 - 9;
+		os04d10_attr.max_integration_time_native = 1472 - 9;
+		os04d10_attr.integration_time_limit = 1472 - 9;
 		os04d10_attr.total_width = 814;
-		os04d10_attr.total_height = 1769;
-		os04d10_attr.max_integration_time = 1769 - 9;
+		os04d10_attr.total_height = 1472;
+		os04d10_attr.max_integration_time = 1472 - 9;
 		os04d10_attr.again = 0xff;
 		os04d10_attr.integration_time =0x04;
 		break;
