@@ -1029,6 +1029,26 @@ static int gc4653_s_register(struct tx_isp_subdev *sd, const struct tx_isp_dbg_r
 	return 0;
 }
 
+/*
+ * Window of the unflipped picture (NOMAL case of gc4653_set_hvflip()): the
+ * soft reset in the init list keeps 0x0347 and 0x0a73.
+ */
+static struct regval_list gc4653_window_normal[] = {
+	{0x0101, 0x00},
+	{0x0a73, 0x60},
+	{0x0347, 0x02},
+	{0x0352, 0x08},
+	{0x0354, 0x08},
+	{SENSOR_REG_END, 0x00},
+};
+
+static int gc4653_write_init(struct tx_isp_subdev *sd, struct regval_list *regs)
+{
+	int ret = gc4653_write_array(sd, regs);
+
+	return ret ? ret : gc4653_write_array(sd, gc4653_window_normal);
+}
+
 static int gc4653_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
 {
 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
@@ -1037,7 +1057,7 @@ static int gc4653_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init
 	if (init->enable) {
 		if (sensor->video.state == TX_ISP_MODULE_DEINIT) {
 #ifndef ZRT_SENSOR_WITHOUT_INIT
-			ret = gc4653_write_array(sd, wsize->regs);
+			ret = gc4653_write_init(sd, wsize->regs);
 #endif /* ZRT_SENSOR_WITHOUT_INIT */
 			if (ret)
 				return ret;
@@ -1368,7 +1388,7 @@ static int gc4653_set_wdr(struct tx_isp_subdev *sd, void *arg)
 	private_gpio_direction_output(info->rst_gpio, 1);
 	private_msleep(1);
 
-	ret = gc4653_write_array(sd, wsize->regs);
+	ret = gc4653_write_init(sd, wsize->regs);
 	ret = gc4653_write_array(sd, gc4653_stream_on_mipi);
 
 	return 0;
