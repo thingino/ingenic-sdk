@@ -20,6 +20,7 @@
 // ============================================================================
 #define SENSOR_NAME "imx307"
 #define SENSOR_VERSION "H20180402a"
+#define SENSOR_CHIP_ID 0xa0b2
 #define SENSOR_CHIP_ID_H (0xA0)
 #define SENSOR_CHIP_ID_L (0xB2)
 
