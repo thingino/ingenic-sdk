@@ -428,10 +428,11 @@ void private_dma_sync_single_for_device(struct device *dev, dma_addr_t addr,
 /*
  * ---- clocks ------------------------------------------------------------------
  *
- * ispcore_set_clk_parent() asks for "mpll"/"sclka" and re-parents the ISP
- * clock. Parents are chosen by the CGU driver when it sets the rate, and the
- * names are not registered as clkdev aliases, so a missing parent is not an
- * error and the re-parenting is a no-op.
+ * ispcore_set_clk_parent() asks for "mpll"/"sclka" through clk_get() and
+ * hands the result to private_clk_set_parent(), which is a weak stub in the
+ * firmware (returns 0) that the adapter does not override: the ISP clocks
+ * keep the parent the CGU driver chose. t41_clk_set_parent_44() is not
+ * referenced by this firmware.
  */
 struct clk *t41_clk_get_44(struct device *dev, const char *id)
 {
