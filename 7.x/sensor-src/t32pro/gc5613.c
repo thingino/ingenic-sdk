@@ -1199,9 +1199,9 @@ static int gc5613_setting_select(struct tx_isp_subdev *sd, int deboot)
 #endif /* SENSOR_HCG */
 
 #ifdef SENSOR_WDR_2_FRAME
-			gc5613_attr.again_short.value = 65536;
-			gc5613_attr.again_short.max = 390142;
-			gc5613_attr.again_short.min = 2;
+			gc5613_attr.again_short.value = 1024;
+			gc5613_attr.again_short.max = 63440;
+			gc5613_attr.again_short.min = 1024;
 			gc5613_attr.again_short.apply_delay = 2;
 
 			gc5613_attr.integration_time_short.value = 0x10;
