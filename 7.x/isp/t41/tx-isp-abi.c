@@ -627,9 +627,10 @@ static DEFINE_SPINLOCK(t41_clk_track_lock);
 
 static int t41_clk_track_add(struct clk *clk, int delta)
 {
+	unsigned long flags;
 	int i, free = -1, ret = 0;
 
-	spin_lock(&t41_clk_track_lock);
+	spin_lock_irqsave(&t41_clk_track_lock, flags);
 	for (i = 0; i < T41_CLK_TRACK; i++) {
 		if (t41_clk_track[i].clk == clk)
 			break;
@@ -650,17 +651,109 @@ static int t41_clk_track_add(struct clk *clk, int delta)
 		if (!t41_clk_track[i].enabled)
 			t41_clk_track[i].clk = NULL;
 	}
-	spin_unlock(&t41_clk_track_lock);
+	spin_unlock_irqrestore(&t41_clk_track_lock, flags);
 	return ret;
+}
+
+/* the enables a handle still holds; the handle is forgotten */
+static int t41_clk_track_take(struct clk *clk)
+{
+	unsigned long flags;
+	int i, n = 0;
+
+	spin_lock_irqsave(&t41_clk_track_lock, flags);
+	for (i = 0; i < T41_CLK_TRACK; i++) {
+		if (t41_clk_track[i].clk == clk) {
+			n = t41_clk_track[i].enabled;
+			t41_clk_track[i].clk = NULL;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&t41_clk_track_lock, flags);
+	return n;
+}
+
+/*
+ * ivdc_activate_module() and ivdc_slake_module() switch their clocks with a
+ * spinlock held and interrupts off. The Ingenic clock code of 4.4.94 had
+ * nothing that sleeps on that path; clk_prepare() and clk_unprepare() take a
+ * mutex. The adapter keeps the clocks the firmware's subdevices switch
+ * prepared for the module's lifetime, and for those the firmware's enable and
+ * disable are clk_enable() and clk_disable() alone. The CGU has no prepare
+ * operation, so a clock that is prepared and not enabled is in the same
+ * state as before.
+ */
+static const char * const t41_clk_keep_ids[] = {
+	"gate_isp", "div_isps", "div_ispa", "gate_csi", "gate_ivdc", "gate_ldc",
+};
+static struct clk *t41_clk_keep[ARRAY_SIZE(t41_clk_keep_ids)];
+
+/* the same answer at enable and at disable */
+static bool t41_clk_kept(struct clk *clk)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(t41_clk_keep); i++)
+		if (t41_clk_keep[i] && clk_is_match(t41_clk_keep[i], clk))
+			return true;
+	return false;
+}
+
+static void t41_clk_keep_get(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(t41_clk_keep_ids); i++) {
+		struct clk *clk = clk_get(NULL, t41_clk_keep_ids[i]);
+
+		if (IS_ERR(clk))
+			continue;
+		if (clk_prepare(clk)) {
+			clk_put(clk);
+			continue;
+		}
+		t41_clk_keep[i] = clk;
+	}
+}
+
+static void t41_clk_keep_put(void)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(t41_clk_keep); i++) {
+		if (!t41_clk_keep[i])
+			continue;
+		clk_unprepare(t41_clk_keep[i]);
+		clk_put(t41_clk_keep[i]);
+		t41_clk_keep[i] = NULL;
+	}
 }
 
 static int priv_clk_enable(struct clk *clk)
 {
-	int ret = clk_prepare_enable(clk);
+	int ret;
 
+	if (IS_ERR_OR_NULL(clk))
+		return clk ? -EINVAL : 0;
+	if (t41_clk_kept(clk)) {
+		ret = clk_enable(clk);
+	} else {
+		if (in_atomic() || irqs_disabled())
+			pr_warn_once("t41-isp: clock %s is prepared in atomic context\n",
+				     __clk_get_name(clk));
+		ret = clk_prepare_enable(clk);
+	}
 	if (!ret)
 		t41_clk_track_add(clk, 1);
 	return ret;
+}
+
+static void t41_clk_off(struct clk *clk)
+{
+	if (t41_clk_kept(clk))
+		clk_disable(clk);
+	else
+		clk_disable_unprepare(clk);
 }
 
 static void priv_clk_disable(struct clk *clk)
@@ -669,7 +762,22 @@ static void priv_clk_disable(struct clk *clk)
 		return;
 	if (t41_clk_track_add(clk, -1))
 		return;
-	clk_disable_unprepare(clk);
+	t41_clk_off(clk);
+}
+
+/*
+ * A handle given back while enabled: undo its enables, or a kept clock
+ * cannot be unprepared at exit.
+ */
+static void t41_clk_release(struct clk *clk)
+{
+	int n = t41_clk_track_take(clk);
+
+	if (n > 0)
+		pr_warn("t41-isp: clock %s put with %d enable(s) left\n", __clk_get_name(clk), n);
+	while (n-- > 0)
+		t41_clk_off(clk);
+	clk_put(clk);
 }
 
 static unsigned long priv_clk_get_rate(struct clk *clk)
@@ -681,7 +789,7 @@ static void priv_clk_put(struct clk *clk)
 {
 	/* 4.4's clk_put() ignored an error pointer the firmware kept from a failed clk_get() */
 	if (!IS_ERR_OR_NULL(clk) && xa_erase(&t41_clks, (unsigned long)clk))
-		clk_put(clk);
+		t41_clk_release(clk);
 }
 
 /*
@@ -1926,9 +2034,10 @@ void tx_isp_abi_exit(void)
 		void *c;
 
 		xa_for_each(&t41_clks, idx, c)
-			clk_put(c);
+			t41_clk_release(c);
 		xa_destroy(&t41_clks);
 	}
+	t41_clk_keep_put();
 	t41_pins_put();
 
 	for (i = 0; i < ARRAY_SIZE(t41_clk_lookups); i++) {
@@ -1982,6 +2091,7 @@ int tx_isp_abi_init(void)
 		}
 		t41_clk_lookups[i] = cl;
 	}
+	t41_clk_keep_get();
 	t41_core_isr_init();
 	return 0;
 
