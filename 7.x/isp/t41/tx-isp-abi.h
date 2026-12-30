@@ -118,6 +118,7 @@ int t41_seq_printf_44(void *seq_twin, const char *fmt, ...);
 void __iomem *t41___ioremap_44(phys_addr_t phys, unsigned long size, unsigned long flags);
 void t41___iounmap_44(const volatile void __iomem *addr);
 void t41_kfree_44(const void *p);
+void t41_fw_leave(void);
 bool t41_alloc_untrack(const void *p);
 void t41_alloc_free_all(void);
 void t41_pool_init(void);

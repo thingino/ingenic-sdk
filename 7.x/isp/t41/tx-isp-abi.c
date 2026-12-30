@@ -27,6 +27,7 @@
 #include <linux/slab.h>
 #include <linux/xarray.h>
 #include <linux/vmalloc.h>
+#include <linux/percpu.h>
 #include <linux/string.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
@@ -534,14 +535,103 @@ static void priv_kfree(void *p)
 	t41_kfree_44(p);
 }
 
+/*
+ * ispcore_frame_channel_qbuf() and ispcore_frame_channel1_debug_qbuf()
+ * leave through their "not support this format" branch, taken for a channel
+ * whose format is not NV12 or NV21, without releasing the channel's lock: it
+ * stays taken with interrupts off, and the next caller spins for ever. That
+ * is in the firmware and was so on 4.4.94.
+ *
+ * The locks the firmware holds are noted per CPU; it cannot move to another
+ * one while it holds any, because interrupts are off. Two things are done
+ * with that. When the firmware asks for the lock that is on top of its
+ * CPU's list, it left that lock taken and would spin on it for ever: the
+ * STREAMON loop queues every buffer of the channel, and
+ * ispcore_frame_channel_streamon() takes the same lock after it. The lock is
+ * handed to this caller, whose unlock then releases it with the first
+ * taker's flags. And when a file operation comes back from the firmware
+ * with interrupts still off, what it left taken is released, see
+ * t41_fw_leave().
+ */
+#define T41_HELD_MAX	4
+
+struct t41_held {
+	spinlock_t *lock;
+	unsigned long flags;
+};
+static DEFINE_PER_CPU(struct t41_held, t41_held[T41_HELD_MAX]);
+static DEFINE_PER_CPU(unsigned int, t41_held_n);
+
+static unsigned int lock_leaks;
+module_param(lock_leaks, uint, 0444);
+MODULE_PARM_DESC(lock_leaks, "times the firmware came back with a spinlock held");
+
 static void priv_spin_lock_irqsave(spinlock_t *lock, unsigned long *flags)
 {
+	unsigned int n;
+
+	if (irqs_disabled()) {
+		n = __this_cpu_read(t41_held_n);
+		if (n && n <= T41_HELD_MAX) {
+			struct t41_held *h = this_cpu_ptr(&t41_held[n - 1]);
+
+			/* only the top: with another lock above it, interrupts must stay off */
+			if (h->lock == lock) {
+				*flags = h->flags;
+				lock_leaks++;
+				pr_warn_ratelimited("t41-isp: the firmware asked again for a lock it left taken\n");
+				return;
+			}
+		}
+	}
 	spin_lock_irqsave(lock, *flags);
+	n = __this_cpu_read(t41_held_n);
+	if (n < T41_HELD_MAX) {
+		struct t41_held *h = this_cpu_ptr(&t41_held[n]);
+
+		h->lock = lock;
+		h->flags = *flags;
+	}
+	__this_cpu_write(t41_held_n, n + 1);
 }
 
 static void priv_spin_unlock_irqrestore(spinlock_t *lock, unsigned long flags)
 {
+	struct t41_held *h = this_cpu_ptr(&t41_held[0]);
+	unsigned int n = __this_cpu_read(t41_held_n);
+	int top = min_t(unsigned int, n, T41_HELD_MAX) - 1, i;
+
+	/* the firmware releases in the reverse order; look from the top anyway */
+	for (i = top; i >= 0; i--) {
+		if (h[i].lock != lock)
+			continue;
+		memmove(&h[i], &h[i + 1], (top - i) * sizeof(*h));
+		break;
+	}
+	if (i >= 0 || n > T41_HELD_MAX)
+		__this_cpu_write(t41_held_n, n - 1);
 	spin_unlock_irqrestore(lock, flags);
+	isp_sync_irqs();
+}
+
+/* after a file operation of the firmware, which is entered with interrupts on */
+void t41_fw_leave(void)
+{
+	struct t41_held *h;
+	unsigned int n;
+
+	if (likely(!irqs_disabled()))
+		return;
+	n = __this_cpu_read(t41_held_n);
+	if (!n)
+		return;
+	lock_leaks++;
+	pr_warn_ratelimited("t41-isp: the firmware came back with %u lock(s) held, released\n", n);
+	h = this_cpu_ptr(&t41_held[0]);
+	__this_cpu_write(t41_held_n, 0);
+	for (n = min_t(unsigned int, n, T41_HELD_MAX); n > 1; n--)
+		spin_unlock(h[n - 1].lock);
+	spin_unlock_irqrestore(h[0].lock, h[0].flags);
 	isp_sync_irqs();
 }
 
