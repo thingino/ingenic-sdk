@@ -435,8 +435,8 @@ void private_dma_sync_single_for_device(struct device *dev, dma_addr_t addr,
  */
 struct clk *t41_clk_get_44(struct device *dev, const char *id)
 {
-	/* a firmware-owned dev would be read past the end of its object */
-	return clk_get(NULL, id);
+	/* taken on every activation and never put: one handle per name */
+	return t41_clk_shared_get(id);
 }
 
 int t41_clk_set_parent_44(struct clk *clk, struct clk *parent)
