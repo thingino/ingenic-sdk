@@ -90,6 +90,7 @@ static struct file *file_real(void *twin)
 									\
 	current_thread_info()->syscall = FW_USER_DS;			\
 	__r = (expr);							\
+	t41_fw_leave();							\
 	current_thread_info()->syscall = __sv;				\
 	__r;								\
 })
