@@ -1883,6 +1883,78 @@ static void t41_done_fifo_trim(struct tx_isp_subdev *sd, int c, u32 status)
 }
 
 /*
+ * ---- tone mapping and white balance on one frame in N --------------------------
+ *
+ * The firmware computes both anew from the statistics of every frame, in the
+ * thread isp_fw_process: 14 % of a CPU of a T41NQ at 25 frames a second, for
+ * values that hardly move from one frame to the next. The hardware applies the
+ * last result to every frame either way. Exposure is left alone.
+ *
+ * The first 75 frames after a start all count, so a stream settles as before.
+ */
+enum { T41_EVENT_AWB = 12, T41_EVENT_TMO = 17 };
+
+extern int tisp_event_set_cb(int vin, int id, int (*fn)(int vin));
+extern int tisp_tmo_process(int vin);
+extern int tisp_awb_process(int vin);
+
+struct t41_every_nth {
+	unsigned int div, skipped, first;
+};
+
+static struct t41_every_nth t41_tmo = { .div = 4 }, t41_awb = { .div = 4 };
+
+static int (*t41_core_init_fw)(struct tx_isp_subdev *sd, struct tx_isp_initarg *init);
+
+static bool t41_nth_is_due(struct t41_every_nth *e)
+{
+	if (e->first)
+		e->first--;
+	else if (++e->skipped < READ_ONCE(e->div))
+		return false;
+	e->skipped = 0;
+	return true;
+}
+
+static int t41_tmo_process(int vin)
+{
+	return t41_nth_is_due(&t41_tmo) ? tisp_tmo_process(vin) : 0;
+}
+
+static int t41_awb_process(int vin)
+{
+	return t41_nth_is_due(&t41_awb) ? tisp_awb_process(vin) : 0;
+}
+
+/* The firmware registers its own handlers here, each time the ISP is started. */
+static int t41_core_init(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
+{
+	int ret;
+
+	/* the firmware's event thread does not run now */
+	if (init && init->enable)
+		t41_tmo.first = t41_awb.first = 75;
+	ret = t41_core_init_fw(sd, init);
+	if (!ret && init && init->enable) {
+		tisp_event_set_cb(0, T41_EVENT_TMO, t41_tmo_process);
+		tisp_event_set_cb(0, T41_EVENT_AWB, t41_awb_process);
+	}
+	return ret;
+}
+
+static int t41_div_set(const char *val, const struct kernel_param *kp)
+{
+	return param_set_uint_minmax(val, kp, 1, 25);
+}
+
+static const struct kernel_param_ops t41_div_ops = { .set = t41_div_set, .get = param_get_uint };
+
+module_param_cb(tmo_div, &t41_div_ops, &t41_tmo.div, 0644);
+MODULE_PARM_DESC(tmo_div, "Compute tone mapping on one frame in N, 1 to 25 (default 4)");
+module_param_cb(awb_div, &t41_div_ops, &t41_awb.div, 0644);
+MODULE_PARM_DESC(awb_div, "Compute white balance on one frame in N, 1 to 25 (default 4)");
+
+/*
  * ---- the core's interrupt -----------------------------------------------------
  *
  * The firmware asks for its interrupt thread with every AE histogram. The
@@ -1904,8 +1976,10 @@ static irqreturn_t t41_core_isr(struct tx_isp_subdev *sd, u32 flags, bool *handl
 	return IRQ_HANDLED;
 }
 
-static void t41_core_isr_init(void)
+static void t41_core_ops_init(void)
 {
+	t41_core_init_fw = t41_core_ops.init;
+	t41_core_ops.init = t41_core_init;
 	t41_core_isr_fw = t41_core_ops.interrupt_service_routine;
 	t41_core_ops.interrupt_service_routine = t41_core_isr;
 }
@@ -1982,7 +2056,7 @@ int tx_isp_abi_init(void)
 		}
 		t41_clk_lookups[i] = cl;
 	}
-	t41_core_isr_init();
+	t41_core_ops_init();
 	return 0;
 
 err:
