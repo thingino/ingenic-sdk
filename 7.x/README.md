@@ -4,7 +4,7 @@ Out-of-tree kernel modules that run the stock Ingenic userspace (libimp,
 libalog) on mainline Linux 7.x on the T10, T20, T21, T23, T30, T31, T32, T32 Pro, T33, T40 and T41.
 
 They pair with the single kernel branch `ingenic-7.4` (T10 to T33, one
-`ingenic_tNN_defconfig` per SoC) of https://github.com/gtxaspec/linux, which
+`ingenic_tNN_defconfig` per SoC) of https://github.com/thingino/thingino-linux, which
 carries the SoC support, the device tree nodes these modules look up (ISP,
 encoder, IPU, AIC, codec) and the `rmem=` carve-out.
 
