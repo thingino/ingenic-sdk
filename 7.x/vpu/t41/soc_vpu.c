@@ -1,5 +1,6 @@
 #include <linux/init.h>
 #include <linux/module.h>
+#include <linux/sched/signal.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
@@ -360,8 +361,7 @@ static long soc_channel_request(struct soc_channel *sc, long usr_arg)
 		goto err_copy_from_user;
 	}
 	fclist = list_entry(sc->fclist_head, struct free_channel_list, fclist_head);
-find_channel_try_point:
-	ret = wait_for_completion_interruptible_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
+	ret = wait_for_completion_killable_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
 	if (ret > 0) {
 		spin_lock_irqsave(&fclist->slock, fcflag);
 		if (list_empty(&fclist->fclist_head)) {
@@ -403,8 +403,7 @@ find_channel_try_point:
 			goto err_copy_to_user;
 		}
 	} else if (ret == -ERESTARTSYS) {
-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fclist wait is interrupt, ingnore this info\n", __func__, __LINE__);
-		goto find_channel_try_point;
+		return -EINTR;	/* fatal signal, nothing taken yet */
 	} else {
 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fclist is empty\n", __func__, __LINE__);
 		return -EBUSY;
@@ -444,7 +443,7 @@ static long soc_vpu_request(struct soc_channel *sc, struct channel_node *cnode)
 
 	//start = current_kernel_time();
 find_vpu_try_point:
-	ret = wait_for_completion_interruptible_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
+	ret = wait_for_completion_killable_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
 	if (ret > 0) {
 		struct vpu *vpu = NULL;
 		spin_lock_irqsave(&fvlist->slock, fvflag);
@@ -477,9 +476,13 @@ find_vpu_try_point:
 				if (find_vpu_try_times++ < FIND_VPU_TRY_TIME_THRESHOLD) {
 					complete(&fvlist->vdone);
 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
-					udelay(2000);
+					if (fatal_signal_pending(current))
+						return -EINTR;
+					usleep_range(2000, 2500);
 					goto find_vpu_try_point;
 				} else {
+					/* no VPU was taken: give the count back */
+					complete(&fvlist->vdone);
 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
 					ret = -EBUSY;
 					dev_err(sc->mdev.this_device, "[fun:%s,line:%d] can't find cnode->vpu_id = %d\n", __func__, __LINE__, cnode->vpu_id);
@@ -494,19 +497,25 @@ find_vpu_try_point:
 		list_del_init(cnode->vlist);
 		spin_unlock_irqrestore(&fvlist->slock, fvflag);
 
+		/*
+		 * ops->open resets the core and may sleep, so it runs without
+		 * vlist->slock.  The vlist is off the free list here, no other
+		 * request can open it.  Its error (-EIO: hung core) is passed on.
+		 */
 		spin_lock_irqsave(&vlist->slock, vlflag);
 		if (vlist->user_cnt == 0) {
-			if ((vlist->phase == INIT_VPU) && (vpu->ops->open)
-					&& ((ret = vpu->ops->open(vpu->dev)) >= 0)) {
-				vlist->phase = OPEN_VPU;
-				dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] vpu_open success\n", __func__, __LINE__);
-				vlist->user_cnt++;
-			} else {
-				spin_unlock_irqrestore(&vlist->slock, vlflag);
+			bool can_open = (vlist->phase == INIT_VPU) && vpu->ops->open;
+
+			spin_unlock_irqrestore(&vlist->slock, vlflag);
+			ret = can_open ? vpu->ops->open(vpu->dev) : -EINVAL;
+			if (ret < 0) {
 				dev_err(sc->mdev.this_device, "[fun:%s,line:%d] vpu_open failed\n", __func__, __LINE__);
-				ret = -EINVAL;
 				goto err_vpu_open;
 			}
+			spin_lock_irqsave(&vlist->slock, vlflag);
+			vlist->phase = OPEN_VPU;
+			dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] vpu_open success\n", __func__, __LINE__);
+			vlist->user_cnt++;
 		}
 		vlist->tgid = current->tgid;
 		vlist->pid = current->pid;
@@ -517,8 +526,7 @@ find_vpu_try_point:
 		cnode->workphase = WORKING;
 		spin_unlock_irqrestore(&fvlist->slock, fvflag);
 	} else if (ret == -ERESTARTSYS) {
-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fvlist wait is interrupt, ingnore this info\n", __func__, __LINE__);
-		goto find_vpu_try_point;
+		return -EINTR;	/* fatal signal, nothing taken yet */
 	} else {
 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fvlist is empty\n", __func__, __LINE__);
 		return -EBUSY;
