@@ -8,6 +8,7 @@
 
 #include <linux/clk.h>
 #include <linux/device.h>
+#include <linux/moduleparam.h>
 #include <linux/of.h>
 
 /*
@@ -16,25 +17,44 @@
  */
 #define AVPU_SAFE_RATE	400000000
 
+/* not "avpu_clk": existing images pass that with values meant to be ignored */
+static unsigned int avpu_rate;
+module_param(avpu_rate, uint, 0444);
+MODULE_PARM_DESC(avpu_rate, "lower the encoder clock to this rate in Hz, 0 keeps the devicetree's");
+
 static void avpu_init_rate(struct device *dev, struct clk *clk)
 {
-	unsigned long rate;
+	unsigned long rate, want, max;
 	u32 dt = 0;
+	int ret;
 
 	/* the node assigns only this clock; the rate is also its maximum */
 	of_property_read_u32(dev->of_node, "assigned-clock-rates", &dt);
-	if (!dt) {
-		dev_warn(dev, "no encoder clock rate in the devicetree, using %u Hz\n",
-			 AVPU_SAFE_RATE);
-		if (clk_set_rate(clk, AVPU_SAFE_RATE))
-			dev_warn(dev, "cannot set the encoder clock\n");
+	max = dt ?: AVPU_SAFE_RATE;
+	want = max;
+	if (!dt)
+		dev_warn(dev, "no encoder clock rate in the devicetree, using %lu Hz\n",
+			 max);
+
+	if (avpu_rate) {
+		want = min_t(unsigned long, avpu_rate, max);
+		if (want < avpu_rate)
+			dev_warn(dev, "avpu_rate %u is above the maximum, using %lu\n",
+				 avpu_rate, want);
+	}
+
+	if (avpu_rate || !dt) {
+		ret = clk_set_rate(clk, want);
+		if (ret)
+			dev_warn(dev, "cannot set the encoder clock: %d\n", ret);
 	}
 
 	rate = clk_get_rate(clk);
-	dev_info(dev, "encoder clock %lu Hz\n", rate);
-	if (rate < dt / 100 * 85)
-		dev_warn(dev, "encoder clock is well below the %u Hz asked for\n",
-			 dt);
+	dev_info(dev, "encoder clock %lu Hz%s\n", rate,
+		 avpu_rate ? " (overridden by avpu_rate)" : "");
+	if (rate < want / 100 * 85)
+		dev_warn(dev, "encoder clock is well below the %lu Hz asked for\n",
+			 want);
 }
 
 #endif

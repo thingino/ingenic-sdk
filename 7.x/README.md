@@ -83,7 +83,7 @@ command buffer libimp hands to the decoder when it is switched on, see
 
 `avpu.ko` (T31, T40, T41) sets no clock of its own: the devicetree's
 `assigned-clock-rates` on the avpu node gives the rate and the kernel picks the
-PLL. The kernel must carry that property; on one
+PLL. `avpu_rate=<Hz>` lowers it. The kernel must carry that property; on one
 without it the module sets 400 MHz.
 
 Layout: `isp/<soc>`, `vpu/<soc>`, `avpu/t31`, `sensor-src/<soc>` per SoC;
