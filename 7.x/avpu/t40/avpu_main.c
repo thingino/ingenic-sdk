@@ -29,11 +29,11 @@
 #include <linux/resource.h>
 #include <linux/clk.h>
 #include <linux/string.h>
-#include <dt-bindings/clock/ingenic,t40-cgu.h>
 
 #include "avpu_ioctl.h"
 #include "avpu_alloc_ioctl.h"
 #include "avpu_ip.h"
+#include "../avpu_clk.h"
 #include "rmem_cache.h"
 
 #define DEV_NAME "avpu"
@@ -43,17 +43,6 @@
 int avpu_codec_major;
 int avpu_codec_nr_devs = AVPU_NR_DEVS;
 module_param(avpu_codec_nr_devs, int, S_IRUGO);
-/*
- * MPLL, as the vendor default: the sensor drivers retune VPLL (1080 MHz for a
- * 27 MHz MCLK) after this module loads, which would move the encoder clock
- * underneath a running encoder.
- */
-static char *clk_name = "mpll";
-module_param(clk_name, charp, S_IRUGO);
-MODULE_PARM_DESC(clk_name, "parent of the EL150 clock: mpll, vpll, epll or sclka");
-static int avpu_clk = 550000000;
-module_param(avpu_clk, int, S_IRUGO);
-MODULE_PARM_DESC(avpu_clk, "avpu clock freq");
 static bool flush_trace;
 module_param(flush_trace, bool, 0644);
 MODULE_PARM_DESC(flush_trace, "log every cache flush ioctl");
@@ -424,50 +413,6 @@ static void deinit_codec_desc(struct avpu_codec_desc *codec)
 	kmem_cache_destroy(codec->cache);
 }
 
-static int avpu_set_parent_rate(struct device *dev, struct clk *clk)
-{
-	static const struct {
-		const char *name;
-		u32 index;
-	} parents[] = {
-		{ "sclk_a", T40_CLK_SCLKA },
-		{ "sclka", T40_CLK_SCLKA },
-		{ "mpll", T40_CLK_MPLL },
-		{ "vpll", T40_CLK_VPLL },
-		{ "epll", T40_CLK_EPLL },
-	};
-	struct of_phandle_args args = { .args_count = 1 };
-	struct clk *parent;
-	long rate;
-	int i, ret;
-
-	for (i = 0; i < ARRAY_SIZE(parents); i++)
-		if (!strcmp(clk_name, parents[i].name))
-			break;
-	if (i == ARRAY_SIZE(parents)) {
-		dev_err(dev, "unknown clk_name %s\n", clk_name);
-		return -EINVAL;
-	}
-
-	args.np = of_find_compatible_node(NULL, NULL, "ingenic,t40-cgu");
-	if (!args.np)
-		return -ENODEV;
-	args.args[0] = parents[i].index;
-	parent = of_clk_get_from_provider(&args);
-	of_node_put(args.np);
-	if (IS_ERR(parent))
-		return PTR_ERR(parent);
-
-	ret = clk_set_parent(clk, parent);
-	clk_put(parent);
-	if (ret)
-		return ret;
-
-	/* the CGU divider only makes exact ratios; 3.10 took the nearest */
-	rate = clk_round_rate(clk, avpu_clk);
-	return clk_set_rate(clk, rate > 0 ? rate : avpu_clk);
-}
-
 static int avpu_codec_probe(struct platform_device *pdev)
 {
 	int err, irq;
@@ -509,9 +454,7 @@ static int avpu_codec_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, PTR_ERR(codec->clk),
 				     "avpu clock\n");
 
-	err = avpu_set_parent_rate(&pdev->dev, codec->clk);
-	if (err)
-		avpu_err("parent/rate setup failed: %d\n", err);
+	avpu_init_rate(&pdev->dev, codec->clk);
 
 	err = clk_prepare_enable(codec->ahb1_gate);
 	if (err)
@@ -541,8 +484,8 @@ static int avpu_codec_probe(struct platform_device *pdev)
 
 	codec->minor = current_minor;
 	++current_minor;
-	avpu_info("@@@@ avpu driver ok(version %s) @@@@@, irq %d, clk %lu Hz\n",
-		  AVPU_DRIVER_VERSION, irq, clk_get_rate(codec->clk));
+	avpu_info("@@@@ avpu driver ok(version %s) @@@@@, irq %d\n",
+		  AVPU_DRIVER_VERSION, irq);
 
 	return 0;
 

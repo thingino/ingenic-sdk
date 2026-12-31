@@ -81,6 +81,11 @@ vendor firmware and its adapter, which it replaces, still build with
 command buffer libimp hands to the decoder when it is switched on, see
 `vdec/a1/tools/vdec-rec.py`.
 
+`avpu.ko` (T31, T40, T41) sets no clock of its own: the devicetree's
+`assigned-clock-rates` on the avpu node gives the rate and the kernel picks the
+PLL. The kernel must carry that property; on one
+without it the module sets 400 MHz.
+
 Layout: `isp/<soc>`, `vpu/<soc>`, `avpu/t31`, `sensor-src/<soc>` per SoC;
 `ipu`, `rmem`, `logger` shared by all; `audio/oss2` shared by the T10, T20,
 T21 and T30; `audio/oss3/t23`, `audio/oss3/t31`, `audio/oss3/t32`, `audio/oss3/t40`, `audio/oss3/t41` and `audio/oss3/a1` (different vendor driver
