@@ -61,7 +61,8 @@ unsigned long t32_jiffies_from_44(unsigned long j)
  * allocation of the same size class.
  */
 #define T32_POOL_MIN	(2 * PAGE_SIZE)
-#define T32_POOL_SLOTS	16
+/* one stream start uses 19 blocks of T32_POOL_MIN and more */
+#define T32_POOL_SLOTS	32
 
 static void *t32_pool[T32_POOL_SLOTS];
 static DEFINE_SPINLOCK(t32_pool_lock);
@@ -72,7 +73,7 @@ void *t32_priv_kmalloc(size_t s, gfp_t gfp)
 	void *addr = NULL;
 	int i;
 
-	if (s >= T32_POOL_MIN) {
+	if (roundup_pow_of_two(s) >= T32_POOL_MIN) {
 		size_t cls = roundup_pow_of_two(s);
 
 		spin_lock(&t32_pool_lock);
