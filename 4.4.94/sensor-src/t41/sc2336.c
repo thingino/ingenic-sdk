@@ -759,31 +759,21 @@ static int sensor_set_mode(struct tx_isp_subdev *sd, int value) {
 }
 
 static int sensor_set_vflip(struct tx_isp_subdev *sd, int enable) {
-	int ret = 0;
-	uint8_t val;
+	int ret;
+	uint8_t val = 0;
 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+	/* 0x3221 bits 2:1 mirror, bits 6:5 flip (enable bit 0 mirror, bit 1 flip) */
+	static const uint8_t bits[4] = { 0x00, 0x06, 0x60, 0x66 };
 
-	/* 2'b01:mirror,2'b10:filp */
-	val = sensor_read(sd, 0x3221, &val);
-	switch (enable) {
-		case 0:
-			sensor_write(sd, 0x3221, val & 0x99);
-			break;
-		case 1:
-			sensor_write(sd, 0x3221, val | 0x06);
-			break;
-		case 2:
-			sensor_write(sd, 0x3221, val | 0x60);
-			break;
-		case 3:
-			sensor_write(sd, 0x3221, val | 0x66);
-			break;
-	}
+	ret = sensor_read(sd, 0x3221, &val);
+	if (ret)
+		return ret;
+	val = (val & 0x99) | bits[enable & 3];
+	ret = sensor_write(sd, 0x3221, val);
+	if (ret)
+		return ret;
 
-	if (!ret)
-		ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
-
-	return ret;
+	return tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
 }
 
 static int sensor_attr_check(struct tx_isp_subdev *sd) {
