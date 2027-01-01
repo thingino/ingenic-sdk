@@ -1736,7 +1736,7 @@ static int sc535iot_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc535iot_attr.mipi.clk = 900;
 		sc535iot_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
 		sc535iot_attr.max_dgain = 0;
-		sc535iot_attr.max_again = 327680;
+		sc535iot_attr.max_again = 326560;
 		sc535iot_attr.min_integration_time = 2;
 		sc535iot_attr.max_integration_time = 2000 -8;
 		sc535iot_attr.total_width = 1500;
@@ -1756,7 +1756,7 @@ static int sc535iot_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc535iot_attr.mipi.clk = 900;
 		sc535iot_attr.data_type = TX_SENSOR_DATA_TYPE_WDR_DOL;
 		sc535iot_attr.max_dgain = 0;
-		sc535iot_attr.max_again = 327680;
+		sc535iot_attr.max_again = 326560;
 		sc535iot_attr.min_integration_time = 2;
 		sc535iot_attr.max_integration_time = 4000 - 242 - 11;
 		sc535iot_attr.total_width = 1500;
@@ -1769,7 +1769,7 @@ static int sc535iot_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc535iot_attr.min_integration_time_native = sc535iot_attr.min_integration_time;
 		sc535iot_attr.expo_fs = 1;
 #ifdef SENSOR_WDR_2_FRAME
-		sc535iot_attr.max_again_short = 327680;
+		sc535iot_attr.max_again_short = 326560;
 		sc535iot_attr.min_integration_time_short = 2;
 		sc535iot_attr.max_integration_time_short = 242 - 9;
 		sc535iot_attr.wdr_cache = wdr_line * sc535iot_attr.total_width;
@@ -1782,7 +1782,7 @@ static int sc535iot_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc535iot_attr.mipi.clk = 900;
 		sc535iot_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
 		sc535iot_attr.max_dgain = 0;
-		sc535iot_attr.max_again = 327680;
+		sc535iot_attr.max_again = 326560;
 		sc535iot_attr.min_integration_time = 2;
 		sc535iot_attr.max_integration_time = 2000 -8;
 		sc535iot_attr.total_width = 1500;
@@ -1802,7 +1802,7 @@ static int sc535iot_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc535iot_attr.mipi.clk = 1080;
 		sc535iot_attr.data_type = TX_SENSOR_DATA_TYPE_WDR_DOL;
 		sc535iot_attr.max_dgain = 0;
-		sc535iot_attr.max_again = 327680;
+		sc535iot_attr.max_again = 326560;
 		sc535iot_attr.min_integration_time = 2;
 		sc535iot_attr.max_integration_time = 2993;
 		sc535iot_attr.total_width = 1875;
@@ -1815,7 +1815,7 @@ static int sc535iot_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc535iot_attr.min_integration_time_native = sc535iot_attr.min_integration_time;
 		sc535iot_attr.expo_fs = 1;
 #ifdef SENSOR_WDR_2_FRAME
-		sc535iot_attr.max_again_short = 327680;
+		sc535iot_attr.max_again_short = 326560;
 		sc535iot_attr.min_integration_time_short = 2;
 		sc535iot_attr.max_integration_time_short = 187;
 		sc535iot_attr.wdr_cache = wdr_line * sc535iot_attr.total_width;

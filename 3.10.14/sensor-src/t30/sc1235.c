@@ -356,7 +356,7 @@ struct tx_isp_sensor_attribute sensor_attr = {
 			.hblanking = 0,
 		},
 	},
-	.max_again = 256410,
+	.max_again = 256041,
 	.max_dgain = 0,
 	.min_integration_time = 1,
 	.min_integration_time_native = 1,
@@ -988,7 +988,7 @@ static int sensor_probe(struct i2c_client *client, const struct i2c_device_id *i
 	/*
 	  convert sensor-gain into isp-gain,
 	*/
-	sensor_attr.max_again = 256410;
+	sensor_attr.max_again = 256041;
 	sensor_attr.max_dgain = 0;
 	sd = &sensor->sd;
 	video = &sensor->video;
