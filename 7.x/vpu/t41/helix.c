@@ -7,6 +7,8 @@
 #include <linux/interrupt.h>
 #include <linux/delay.h>
 #include <linux/io.h>
+#include <linux/ktime.h>
+#include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
@@ -28,6 +30,9 @@ struct jz_vpu_helix {
 	struct clk          *ahb1_gate;
 	enum jz_vpu_status  vpu_status;
 	struct completion   done;
+	bool                wedged;		/* no stop ack: core not touched */
+	bool                ivdc_failed;	/* an IVDC job timed out */
+	bool                irq_on;		/* IRQ enabled (open, not wedged) */
 	spinlock_t          slock;
 	struct mutex        mutex;
 	pid_t               owner_pid;
@@ -47,39 +52,128 @@ struct jz_vpu_helix {
 #define cpm_set_bit(vpu, bit, off)	cpm_outl(vpu, cpm_inl(vpu, off) | BIT(bit), off)
 #define cpm_clear_bit(vpu, bit, off)	cpm_outl(vpu, cpm_inl(vpu, off) & ~BIT(bit), off)
 
+/*
+ * The CPM stop ack says the Helix has no bus transfer outstanding.  While a
+ * transfer hangs (a job that reads its picture from the IVDC and never gets
+ * it), any access to the Helix registers stalls the CPU for good and the
+ * watchdog resets the SoC; the CPM request itself is safe.  So: ask for the
+ * stop, wait for the ack with interrupts enabled, and touch neither the
+ * registers nor the soft reset without the ack.  The request stays set on
+ * return.  Only the Helix bits of SRBC0 are changed (read-modify-write each
+ * time, no snapshot kept across the sleeps).
+ *
+ * Bound: 200 ms.  The vendor busy-waited 0x7fff x 20 us (about 655 ms, at
+ * open with a spinlock held); a hung IVDC read never acks, a healthy core
+ * acks at once and the loop returns on the first read.
+ */
+#define HELIX_STOP_ACK_TIMEOUT_US	200000
+
+static unsigned int stop_ack_max_us;
+module_param(stop_ack_max_us, uint, 0444);
+MODULE_PARM_DESC(stop_ack_max_us, "longest CPM stop ack wait seen since load (us)");
+
+static bool helix_stop_ack(struct jz_vpu_helix *vpu)
+{
+	ktime_t start = ktime_get();
+	ktime_t end = ktime_add_us(start, HELIX_STOP_ACK_TIMEOUT_US);
+	unsigned int us;
+	bool ack;
+
+	might_sleep();
+	cpm_set_bit(vpu, CPM_HELIX_STP, CPM_SRBC0);
+	for (;;) {
+		/* the time first: a late wakeup still gets one more read */
+		bool late = ktime_after(ktime_get(), end);
+
+		ack = cpm_inl(vpu, CPM_SRBC0) & BIT(CPM_HELIX_ACK);
+		if (ack || late)
+			break;
+		usleep_range(20, 50);
+	}
+	if (ack) {
+		us = ktime_us_delta(ktime_get(), start);
+		if (us > stop_ack_max_us) {
+			stop_ack_max_us = us;
+			if (us > 1000)
+				dev_info(vpu->vpu.dev, "stop ack after %u us\n", us);
+		}
+	}
+	return ack;
+}
+
+static void helix_irq_on(struct jz_vpu_helix *vpu)
+{
+	if (!vpu->irq_on) {
+		vpu->irq_on = true;
+		enable_irq(vpu->irq);
+	}
+}
+
+/* No stop ack: drop the request, mark the core wedged, mask its IRQ. */
+static void helix_wedge(struct jz_vpu_helix *vpu)
+{
+	cpm_clear_bit(vpu, CPM_HELIX_STP, CPM_SRBC0);
+	vpu->wedged = true;
+	if (vpu->irq_on) {
+		vpu->irq_on = false;
+		disable_irq(vpu->irq);
+	}
+}
+
+/*
+ * After the stop ack: soft-reset pulse with the stop request dropped (the
+ * vendor bit order), then SR low.  A wedged core is usable again.
+ */
+static void helix_soft_reset(struct jz_vpu_helix *vpu)
+{
+	cpm_outl(vpu, (cpm_inl(vpu, CPM_SRBC0) & ~BIT(CPM_HELIX_STP)) |
+		 BIT(CPM_HELIX_SR), CPM_SRBC0);
+	cpm_clear_bit(vpu, CPM_HELIX_SR, CPM_SRBC0);
+	if (vpu->wedged) {
+		vpu->wedged = false;
+		if (vpu->vpu_status == VPU_STATUS_OPEN)
+			helix_irq_on(vpu);
+	}
+}
+
 static long vpu_reset(struct device *dev)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
-	int timeout = 0x7fff;
-	unsigned int srbc = cpm_inl(vpu, CPM_SRBC0);
 
-	cpm_set_bit(vpu, CPM_HELIX_STP, CPM_SRBC0);
-	while (!(cpm_inl(vpu, CPM_SRBC0) & (1 << CPM_HELIX_ACK)) && --timeout) udelay(20);
-
-	if (timeout == 0) {
-		dev_warn(vpu->vpu.dev, "[%d:%d] wait stop ack timeout\n",
+	if (!helix_stop_ack(vpu)) {
+		dev_warn(vpu->vpu.dev, "[%d:%d] wait stop ack timeout, no reset\n",
 			 current->tgid, current->pid);
-		cpm_outl(vpu, srbc, CPM_SRBC0);
-		return -1;
-	} else {
-		cpm_outl(vpu, srbc | (1 << CPM_HELIX_SR), CPM_SRBC0);
-		cpm_outl(vpu, srbc, CPM_SRBC0);
+		helix_wedge(vpu);
+		return -EIO;
 	}
+	helix_soft_reset(vpu);
+
 	return 0;
 }
 
+/* called without a spinlock: the reset may sleep */
 static long vpu_open(struct device *dev)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
 	unsigned long slock_flag = 0;
+	long ret;
 
 	if (cpm_inl(vpu, CPM_OPCR) & OPCR_IDLE)
 		return -EBUSY;
 
-	/* called under the channel locks: the clocks are prepared at probe, only the gates toggle */
+	/* prepared at probe, only the gates toggle */
 	clk_enable(vpu->clk);
 	clk_enable(vpu->ahb1_gate);
 	clk_enable(vpu->ivdc_gate);
+
+	/* no stop ack: the core is hung, do not use it */
+	ret = vpu_reset(dev);
+	if (ret < 0) {
+		clk_disable(vpu->clk);
+		clk_disable(vpu->ivdc_gate);
+		clk_disable(vpu->ahb1_gate);
+		return ret;
+	}
 
 	spin_lock_irqsave(&vpu->slock, slock_flag);
 
@@ -90,8 +184,8 @@ static long vpu_open(struct device *dev)
 			"mtc0  $2, $16,  7  \n\t"
 			"nop                  \n\t" : : : "$2");
 
-	vpu_reset(dev);
-	enable_irq(vpu->irq);
+	vpu->ivdc_failed = false;
+	helix_irq_on(vpu);
 	vpu->vpu_status = VPU_STATUS_OPEN;
 	vpu->bslen = 0;
 	spin_unlock_irqrestore(&vpu->slock, slock_flag);
@@ -108,7 +202,10 @@ static long vpu_release(struct device *dev)
 	unsigned long slock_flag = 0;
 
 	spin_lock_irqsave(&vpu->slock, slock_flag);
-	disable_irq_nosync(vpu->irq);
+	if (vpu->irq_on) {
+		vpu->irq_on = false;
+		disable_irq_nosync(vpu->irq);
+	}
 
 	__asm__ __volatile__ (
 			"mfc0  $2, $16,  7   \n\t"
@@ -172,9 +269,107 @@ void helix_show_internal_state(struct jz_vpu_helix *vpu)
 }
 #endif
 
+/*
+ * Steps after a timed-out job that read from the IVDC (VPU1 port, frame
+ * type 3), before the stop ack is asked for:
+ *   0x01  IVDC 0x88 = 0, 0x90 = 0 (VPU1 start and run FIFO)
+ *   0x02  IVDC 0x84 = 0
+ *   0x04  if there is no stop ack after that: IVDC 0x00 = 3 (block reset,
+ *         as libimp does at init) and ask again.  This resets the whole
+ *         IVDC, not only its VPU1 side: it ends the hung read, but a
+ *         concurrent H.264/H.265 encoder that takes its picture from the
+ *         IVDC (VPU0) loses its IVDC setup too and gets no IVDC frames
+ *         until its user sets the IVDC up again (stream restart).
+ *         Encoders that read from memory are not affected.
+ * Read-only at run time, for tests.
+ */
+#define IVDC_TMO_VPU1_STOP	0x01
+#define IVDC_TMO_REG84		0x02
+#define IVDC_TMO_BLOCK_RESET	0x04
+
+static unsigned int ivdc_timeout_steps = IVDC_TMO_VPU1_STOP | IVDC_TMO_REG84 |
+					 IVDC_TMO_BLOCK_RESET;
+module_param(ivdc_timeout_steps, uint, 0444);
+MODULE_PARM_DESC(ivdc_timeout_steps, "steps after a timed-out IVDC (VPU1) job, see helix.c");
+
+/* Status and pointer registers only: 0x7c is a done-FIFO entry that a read may pop. */
+static void helix_ivdc_log(struct jz_vpu_helix *vpu, const char *what)
+{
+	void __iomem *ivdc = vpu->ivdc;
+
+	dev_warn(vpu->vpu.dev, "ivdc %s: 44=%x 80=%x 88=%x 90=%x 94=%x\n",
+		 what, readl(ivdc + 0x44), readl(ivdc + 0x80),
+		 readl(ivdc + IVDC_START), readl(ivdc + IVDC_FIFO_START),
+		 readl(ivdc + 0x94));
+}
+
+/*
+ * Recovery of a failed job.  Registers of the Helix are read and the core is
+ * reset only once the stop ack came; otherwise it is marked wedged and left
+ * alone (jobs fail with -EIO until a later reset gets the ack).  The IVDC
+ * steps run only for a job that did not end.
+ */
+static void helix_timeout_recover(struct jz_vpu_helix *vpu,
+				  const struct channel_node *cnode,
+				  bool timed_out)
+{
+	bool ivdc = timed_out && cnode->frame_type == FRAME_TYPE_IVDC;
+	bool ack;
+
+	if (ivdc) {
+		vpu->ivdc_failed = true;
+		helix_ivdc_log(vpu, "timeout");
+		if (ivdc_timeout_steps & IVDC_TMO_VPU1_STOP) {
+			writel(0, vpu->ivdc + IVDC_START);
+			writel(0, vpu->ivdc + IVDC_FIFO_START);
+		}
+		if (ivdc_timeout_steps & IVDC_TMO_REG84)
+			writel(0, vpu->ivdc + 0x84);
+	}
+	ack = helix_stop_ack(vpu);
+	if (!ack && ivdc && (ivdc_timeout_steps & IVDC_TMO_BLOCK_RESET)) {
+		cpm_clear_bit(vpu, CPM_HELIX_STP, CPM_SRBC0);
+		writel(3, vpu->ivdc);
+		dev_warn(vpu->vpu.dev, "no stop ack: IVDC block reset\n");
+		ack = helix_stop_ack(vpu);
+	}
+	if (ivdc)
+		helix_ivdc_log(vpu, ack ? "released" : "still hung");
+	if (!ack) {
+		helix_wedge(vpu);
+		dev_warn(vpu->vpu.dev, "no stop ack: Helix left alone (no register access, no reset)\n");
+		return;
+	}
+	dev_warn(vpu->vpu.dev, "vpu_stat = %x\n", vpu_readl(vpu, REG_SCH_STAT));
+	dev_warn(vpu->vpu.dev, "vdma_task = %x\n", vpu_readl(vpu, REG_VDMA_TASKST));
+#ifdef DUMP_HELIX_REG
+	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state start------\n", __func__, __LINE__);
+	helix_show_internal_state(vpu);
+	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
+#endif
+	helix_soft_reset(vpu);
+}
+
 static long vpu_start(struct device *dev, const struct channel_node * const cnode)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+	unsigned long flags;
+
+	/*
+	 * A hung core is not touched; a reset with the ack clears it.  Every
+	 * job path resets first, so this is a second line of defence.
+	 */
+	if (vpu->wedged)
+		return -EIO;
+	/*
+	 * After an IVDC job timed out, the IVDC is reset or hung: IVDC jobs
+	 * fail until the next open (a new user sets the IVDC up again);
+	 * memory jobs still run.
+	 */
+	if (cnode->frame_type == FRAME_TYPE_IVDC && vpu->ivdc_failed) {
+		dev_warn_ratelimited(vpu->vpu.dev, "IVDC job refused after an IVDC timeout\n");
+		return -EIO;
+	}
 	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
 
 #ifdef DUMP_HELIX_REG
@@ -182,6 +377,14 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	helix_show_internal_state(vpu);
 	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
 #endif
+
+	/* the core was reset: drop what an abandoned job left behind */
+	spin_lock_irqsave(&vpu->slock, flags);
+	reinit_completion(&vpu->done);
+	vpu->bslen = 0;
+	vpu->status = 0;
+	vpu->cmpx = 0;
+	spin_unlock_irqrestore(&vpu->slock, flags);
 
     vpu_writel(vpu, REG_SCH_GLBC, SCH_GLBC_HIAXI | SCH_INTE_RESERR | SCH_INTE_ACFGERR
             | SCH_INTE_BSERR | SCH_INTE_ENDF);
@@ -201,13 +404,22 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	return 0;
 }
 
+/*
+ * A killed user does not stop the job in its bus read: it gets this long to
+ * end by itself (a picture from the IVDC takes one sensor frame), then it is
+ * handled as a hung one.  Stopping the core in a running IVDC read gave no
+ * stop ack and left it dead until the reboot (Lu-Fi/openimp#2659).
+ */
+#define HELIX_KILL_GRACE_MS	100
+
 static long vpu_wait_complete(struct device *dev, struct channel_node * const cnode)
 {
 	long ret = 0, bsreadcnt = 3;
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
 
-hard_vpu_wait_restart:
-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	if (ret == -ERESTARTSYS)
+		ret = wait_for_completion_timeout(&vpu->done, msecs_to_jiffies(HELIX_KILL_GRACE_MS));
 	if ((ret > 0) && (cnode->codecdir == HWJPEGDEC)) {
 		vpu->bslen = vpu_readl(vpu, REG_JPGC_MCUS);
 		vpu->cmpx = 0;
@@ -226,22 +438,12 @@ hard_vpu_wait_restart:
 	if ((ret > 0) && vpu->bslen) {
 		ret = 0;
 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
-	} else if (ret == -ERESTARTSYS) {
-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
-		goto hard_vpu_wait_restart;
 	} else {
-		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
-		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_SCH_STAT));
-		dev_warn(dev, "vdma_task = %x\n", vpu_readl(vpu,REG_VDMA_TASKST));
-		dev_warn(dev, "ret = %ld\n", ret);
-#ifdef DUMP_HELIX_REG
-		dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state start------\n", __func__, __LINE__);
-		helix_show_internal_state(vpu);
-		dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
-#endif
-		if (vpu_reset(dev) < 0) {
-			dev_warn(dev, "vpu reset failed\n");
-		}
+		/* the first line goes out before any register access */
+		dev_warn(dev, "[%d:%d] wait_for_completion %s (frame type %d)\n",
+			 current->tgid, current->pid,
+			 ret ? "done, no length" : "timeout", cnode->frame_type);
+		helix_timeout_recover(vpu, cnode, ret == 0);
 		ret = -1;
 	}
 	cnode->output_len = vpu->bslen;
