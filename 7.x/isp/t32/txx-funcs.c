@@ -59,6 +59,11 @@ void *t32_priv_kmalloc(size_t s, gfp_t gfp)
 	return fw_kmalloc(s, t32_gfp(gfp));
 }
 
+void *t32_priv_vmalloc(size_t s)
+{
+	return fw_vmalloc(s);
+}
+
 void t32_priv_kfree(void *p)
 {
 	fw_kfree(p);
@@ -100,7 +105,7 @@ void *t32_kmalloc_caches[14] = {
 
 void *t32_kmem_cache_alloc_44(void *cache, gfp_t gfp)
 {
-	return kmalloc((unsigned long)cache, t32_gfp(gfp));
+	return fw_kmalloc((unsigned long)cache, t32_gfp(gfp));
 }
 
 /* targets of the objcopy --redefine-sym rewrites in the Kbuild */

@@ -1489,7 +1489,7 @@ int private_kthread_stop(struct task_struct *k) { return kthread_stop(k); }
 
 void *private_vmalloc(unsigned long size)
 {
-	return size >= PAGE_SIZE ? vmalloc(size) : kmalloc(size, GFP_KERNEL);
+	return t32_priv_vmalloc(size);
 }
 void private_vfree(const void *addr)
 {

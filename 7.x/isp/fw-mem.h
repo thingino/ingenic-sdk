@@ -5,20 +5,26 @@
  *
  * It asks for up to 256 KB of contiguous memory at every stream start. Those
  * buffers are reserved when the module loads and parked on free for the next
- * start.
+ * start. Anything smaller is retried, with __GFP_NOFAIL where it may wait and
+ * from the emergency reserves where it may not.
  */
 #ifndef __ISP_FW_MEM_H__
 #define __ISP_FW_MEM_H__
 
 #include <linux/gfp.h>
+#include <linux/irqflags.h>
 #include <linux/log2.h>
 #include <linux/mm.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/vmalloc.h>
 
 #define FW_POOL_MIN	(2 * PAGE_SIZE)
 /* one stream start uses 19 blocks of FW_POOL_MIN and more */
 #define FW_POOL_SLOTS	32
+/* far above any buffer the firmware asks for, so that a bad size cannot loop */
+#define FW_NOFAIL_MAX	SZ_2M
 
 static void *fw_pool[FW_POOL_SLOTS];
 static DEFINE_SPINLOCK(fw_pool_lock);
@@ -115,6 +121,10 @@ static void *fw_kmalloc(size_t s, gfp_t gfp)
 		if (p && (gfp & __GFP_ZERO))
 			memset(p, 0, s);
 	}
+	/* an atomic request cannot wait, but it can take the last reserves */
+	if (!p && !costly)
+		p = kmalloc(s, gfp | (gfpflags_allow_blocking(gfp) ?
+				      __GFP_NOFAIL : __GFP_MEMALLOC));
 	if (!p)
 		pr_err("tx-isp: no memory for %zu bytes\n", s);
 	return p;
@@ -125,6 +135,16 @@ static void fw_kfree(void *p)
 	if (p && ksize(p) >= FW_POOL_MIN && fw_pool_put(p))
 		return;
 	kfree(p);
+}
+
+static void *fw_vmalloc(size_t s)
+{
+	void *p = s >= PAGE_SIZE ? vmalloc(s) : kmalloc(s, GFP_KERNEL);
+
+	if (!p && s && s <= FW_NOFAIL_MAX && !irqs_disabled())
+		p = s >= PAGE_SIZE ? __vmalloc(s, GFP_KERNEL | __GFP_NOFAIL) :
+				     kmalloc(s, GFP_KERNEL | __GFP_NOFAIL);
+	return p;
 }
 
 #endif

@@ -121,6 +121,7 @@ bool t32_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_stru
 void t32_frame_works_init(void);
 extern unsigned long t32_rmem_base, t32_rmem_size;
 void *t32_priv_kmalloc(size_t s, gfp_t gfp);
+void *t32_priv_vmalloc(size_t s);
 void t32_priv_kfree(void *p);
 int t32_pool_reserve(void);
 void t32_pool_drain(void);
