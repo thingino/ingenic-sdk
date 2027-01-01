@@ -122,6 +122,7 @@ void t32_frame_works_init(void);
 extern unsigned long t32_rmem_base, t32_rmem_size;
 void *t32_priv_kmalloc(size_t s, gfp_t gfp);
 void t32_priv_kfree(void *p);
+int t32_pool_reserve(void);
 void t32_pool_drain(void);
 void t32_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
 			     enum dma_data_direction direction);

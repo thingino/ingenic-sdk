@@ -22,13 +22,21 @@ static int __init tx_isp_module_init(void)
 	if (ret)
 		return ret;
 	t32_frame_works_init();
+	/* loading is the place to fail: a stream start cannot */
+	ret = t32_pool_reserve();
+	if (ret)
+		goto err_abi;
 	ret = tx_isp_init();
-	if (ret) {
-		tx_isp_abi_exit();
-		return ret;
-	}
+	if (ret)
+		goto err_pool;
 	tx_isp_sinfo_init();
 	return 0;
+
+err_pool:
+	t32_pool_drain();
+err_abi:
+	tx_isp_abi_exit();
+	return ret;
 }
 
 static void __exit tx_isp_module_exit(void)

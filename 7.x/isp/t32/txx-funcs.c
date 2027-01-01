@@ -20,6 +20,7 @@
 #include <linux/pfn.h>
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
+#include <linux/sizes.h>
 #include <linux/dma-mapping.h>
 #include <linux/timekeeping.h>
 #include <linux/device.h>
@@ -32,6 +33,7 @@
 #include <txx-funcs.h>
 #include <tx-isp-device.h>
 #include "tx-isp-abi.h"
+#include "../fw-mem.h"
 
 /*
  * The firmware is the 5.15 build, so the gfp masks it passes (GFP_KERNEL is
@@ -52,80 +54,34 @@ unsigned long t32_jiffies_from_44(unsigned long j)
 	return DIV_ROUND_UP(j * HZ, 100);
 }
 
-/*
- * The firmware kmalloc()s physically contiguous buffers of up to 256 KB on
- * every stream start, programs their addresses into the ISP and ignores
- * most failures. A raptor restart frees and reallocates them, and once
- * memory is fragmented the second allocation fails and the firmware oopses.
- * Large blocks are therefore parked on free and handed back to the next
- * allocation of the same size class.
- */
-#define T32_POOL_MIN	(2 * PAGE_SIZE)
-/* one stream start uses 19 blocks of T32_POOL_MIN and more */
-#define T32_POOL_SLOTS	32
-
-static void *t32_pool[T32_POOL_SLOTS];
-static DEFINE_SPINLOCK(t32_pool_lock);
-
 void *t32_priv_kmalloc(size_t s, gfp_t gfp)
 {
-	gfp_t f = t32_gfp(gfp);
-	void *addr = NULL;
-	int i;
-
-	if (roundup_pow_of_two(s) >= T32_POOL_MIN) {
-		size_t cls = roundup_pow_of_two(s);
-
-		spin_lock(&t32_pool_lock);
-		for (i = 0; i < T32_POOL_SLOTS; i++) {
-			if (t32_pool[i] && ksize(t32_pool[i]) == cls) {
-				addr = t32_pool[i];
-				t32_pool[i] = NULL;
-				break;
-			}
-		}
-		spin_unlock(&t32_pool_lock);
-		if (addr) {
-			if (f & __GFP_ZERO)
-				memset(addr, 0, s);
-			return addr;
-		}
-		addr = kmalloc(s, f | __GFP_RETRY_MAYFAIL);
-	} else {
-		addr = kmalloc(s, f);
-	}
-
-	if (!addr)
-		pr_err("%s: kmalloc(%zu) failed\n", __func__, s);
-	return addr;
+	return fw_kmalloc(s, t32_gfp(gfp));
 }
 
 void t32_priv_kfree(void *p)
 {
-	int i;
+	fw_kfree(p);
+}
 
-	if (p && ksize(p) >= T32_POOL_MIN) {
-		spin_lock(&t32_pool_lock);
-		for (i = 0; i < T32_POOL_SLOTS; i++) {
-			if (!t32_pool[i]) {
-				t32_pool[i] = p;
-				spin_unlock(&t32_pool_lock);
-				return;
-			}
-		}
-		spin_unlock(&t32_pool_lock);
-	}
-	kfree(p);
+/*
+ * The buffers above 32 KB that every stream start asks for. The page
+ * allocator may not find them again once memory is short or fragmented.
+ */
+static const size_t t32_reserve[] = {
+	SZ_256K, SZ_256K, SZ_256K,	/* 204800 twice, 156672 */
+	SZ_128K, SZ_128K,		/* 119948, 114688 */
+	SZ_64K, SZ_64K,			/* 65536, 36864 */
+};
+
+int t32_pool_reserve(void)
+{
+	return fw_pool_reserve(t32_reserve, ARRAY_SIZE(t32_reserve));
 }
 
 void t32_pool_drain(void)
 {
-	int i;
-
-	for (i = 0; i < T32_POOL_SLOTS; i++) {
-		kfree(t32_pool[i]);
-		t32_pool[i] = NULL;
-	}
+	fw_pool_drain();
 }
 
 /*
