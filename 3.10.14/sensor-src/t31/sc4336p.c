@@ -825,19 +825,18 @@ static int sensor_g_chip_ident(struct tx_isp_subdev *sd,
 
 static int sensor_set_vflip(struct tx_isp_subdev *sd, int enable)
 {
-        int ret = -1;
+        int ret;
         unsigned char val = 0x0;
 
         ret = sensor_read(sd, 0x3221, &val);
+        if (ret)
+                return ret;
         if (enable & 0x2)
                 val |= 0x60;
         else
                 val &= 0x9f;
-        ret += sensor_write(sd, 0x3221, val);
-        if (0 != ret)
-                return ret;
 
-        return 0;
+        return sensor_write(sd, 0x3221, val);
 }
 
 static int sensor_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *arg)
