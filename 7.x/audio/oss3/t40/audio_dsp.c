@@ -719,7 +719,6 @@ static long dsp_enable_amic_ai_and_aec(struct audio_dsp_device *dsp)
 	if(ret != AUDIO_SUCCESS){
 		goto out_cmd;
 	}
-	mutex_unlock(&ai_route->mlock);
 	spin_lock_irqsave(&dsp->slock, lock_flags);
 	ai_route->state = AUDIO_BUSY_STATE;
 	aec_route->state = AUDIO_BUSY_STATE;
@@ -736,7 +735,7 @@ static long dsp_enable_amic_ai_and_aec(struct audio_dsp_device *dsp)
 	aec_route->refcnt++;
 	init_completion(&(ai_route->done_completion));
 	spin_unlock_irqrestore(&dsp->slock, lock_flags);
-
+	mutex_unlock(&ai_route->mlock);
 	return ret;
 out_cmd:
 	dsp_destroy_dma_chan(aec_route);
