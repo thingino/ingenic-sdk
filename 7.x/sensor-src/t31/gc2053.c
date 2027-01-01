@@ -53,11 +53,15 @@
 #define SENSOR_SUPPORT_15FPS_DVP_SCLK (37125000)
 #define SENSOR_OUTPUT_MAX_FPS 40
 #define SENSOR_OUTPUT_MIN_FPS 5
+/* smallest VTS any table here programs (40fps MIPI, 15fps DVP): 1080
+ * active rows plus the minimum blanking; a shorter frame is not readable */
+#define SENSOR_MIN_VTS 0x465
 
-static unsigned char vts0 = 0x05;
-static unsigned char vts1 = 0x8a;
-static unsigned char vtsn0 = 0x05;
-static unsigned char vtsn1 = 0x8a;
+/* defaults follow the MIPI 30fps table (VTS 0x49d), the default mode */
+static unsigned char vts0 = 0x04;
+static unsigned char vts1 = 0x9d;
+static unsigned char vtsn0 = 0x04;
+static unsigned char vtsn1 = 0x9d;
 
 static int reset_gpio = GPIO_PA(18);
 module_param(reset_gpio, int, S_IRUGO);
@@ -214,11 +218,11 @@ struct tx_isp_sensor_attribute sensor_attr = {
 	.max_dgain = 0,
 	.min_integration_time = 1,
 	.min_integration_time_native = 4,
-	.max_integration_time_native = 0x58a - 8,
-	.integration_time_limit = 0x58a - 8,
+	.max_integration_time_native = 0x49d - 8,
+	.integration_time_limit = 0x49d - 8,
 	.total_width = 0x44c * 2,
-	.total_height = 0x58a,
-	.max_integration_time = 0x58a - 8,
+	.total_height = 0x49d,
+	.max_integration_time = 0x49d - 8,
 	.integration_time_apply_delay = 2,
 	.again_apply_delay = 2,
 	.dgain_apply_delay = 2,
@@ -1460,13 +1464,13 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 	int ret = 0;
 
 	if ((data_interface == TX_SENSOR_DATA_INTERFACE_DVP) && (sensor_max_fps == TX_SENSOR_MAX_FPS_30)) {
-		max_fps = SENSOR_OUTPUT_MAX_FPS;
+		max_fps = TX_SENSOR_MAX_FPS_30;
 		clk = SENSOR_SUPPORT_30FPS_DVP_SCLK;
 	} else if ((data_interface == TX_SENSOR_DATA_INTERFACE_DVP) && (sensor_max_fps == TX_SENSOR_MAX_FPS_15)) {
 		max_fps = TX_SENSOR_MAX_FPS_15;
 		clk = SENSOR_SUPPORT_15FPS_DVP_SCLK;
 	} else if ((data_interface == TX_SENSOR_DATA_INTERFACE_MIPI) && (sensor_max_fps == TX_SENSOR_MAX_FPS_30)) {
-		max_fps = SENSOR_OUTPUT_MAX_FPS;
+		max_fps = TX_SENSOR_MAX_FPS_30;
 		clk = SENSOR_SUPPORT_30FPS_MIPI_SCLK;
 	} else if ((data_interface == TX_SENSOR_DATA_INTERFACE_MIPI) && (sensor_max_fps == TX_SENSOR_MAX_FPS_25)) {
 		max_fps = TX_SENSOR_MAX_FPS_25;
@@ -1479,6 +1483,11 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 		clk = SENSOR_SUPPORT_40FPS_MIPI_SCLK;
 	} else {
 		ISP_ERROR("Cannot support this data interface and fps!!!\n");
+	}
+
+	if ((fps & 0xffff) == 0) {
+		ISP_ERROR("warn: fps(%x) has a zero denominator\n", fps);
+		return -1;
 	}
 
 	/* the format of fps is 16/16. for example 25 << 16 | 2, the value is 25/2 fps. */
@@ -1496,7 +1505,15 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 		return -1;
 
 	hts = ((hts << 8) + val) << 1;
+	if (hts == 0)
+		return -1;
 	vts = clk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	/* the per-mode clock cannot read 1080 rows out in fewer lines */
+	if (vts < SENSOR_MIN_VTS) {
+		ISP_ERROR("warn: fps(%x) needs vts %u below the minimum %u\n", fps, (unsigned int)vts,
+			  (unsigned int)SENSOR_MIN_VTS);
+		return -1;
+	}
 //	vtsn0 = (unsigned char) ((vts & 0x3f00) >> 8);
 //	vtsn1 = (unsigned char) (vts & 0xff);
 	ret = sensor_write(sd, 0x41, (unsigned char) ((vts & 0x3f00) >> 8));
