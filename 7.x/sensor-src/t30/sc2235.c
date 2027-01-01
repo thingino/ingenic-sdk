@@ -715,7 +715,7 @@ static int sc2235_set_fps(struct tx_isp_subdev *sd, int fps)
 		return -1;
 	hts = ((hts << 8) + tmp);
 
-	vts = pclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(pclk, hts, fps);
 
 	ret = sc2235_write(sd, 0x320f, (unsigned char)(vts & 0xff));
 	ret += sc2235_write(sd, 0x320e, (unsigned char)(vts >> 8));
