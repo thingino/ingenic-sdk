@@ -20,6 +20,7 @@
 #include <linux/pfn.h>
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
+#include <linux/sizes.h>
 #include <linux/dma-mapping.h>
 #include <linux/timekeeping.h>
 #include <linux/device.h>
@@ -32,6 +33,7 @@
 #include <txx-funcs.h>
 #include <tx-isp-device.h>
 #include "tx-isp-abi.h"
+#include "../fw-mem.h"
 
 /*
  * The firmware is the vendor's 5.x build: its masks use 7.x's bit layout
@@ -53,11 +55,37 @@ unsigned long t33_jiffies_from_44(unsigned long j)
 
 void *t33_priv_kmalloc(size_t s, gfp_t gfp)
 {
-	void *addr = kmalloc(s, t33_gfp(gfp));
+	return fw_kmalloc(s, t33_gfp(gfp));
+}
 
-	if (!addr)
-		pr_err("%s: kmalloc(%zu) failed\n", __func__, s);
-	return addr;
+void *t33_priv_vmalloc(size_t s)
+{
+	return fw_vmalloc(s);
+}
+
+void t33_priv_kfree(void *p)
+{
+	fw_kfree(p);
+}
+
+/*
+ * The buffers above 32 KB that every stream start asks for. The page
+ * allocator may not find them again once memory is short or fragmented.
+ */
+static const size_t t33_reserve[] = {
+	SZ_256K, SZ_256K,		/* 153600 twice */
+	SZ_128K, SZ_128K, SZ_128K,	/* 118784, 86156, 78880 */
+	SZ_64K,				/* 34496 */
+};
+
+int t33_pool_reserve(void)
+{
+	return fw_pool_reserve(t33_reserve, ARRAY_SIZE(t33_reserve));
+}
+
+void t33_pool_drain(void)
+{
+	fw_pool_drain();
 }
 
 /*
@@ -76,7 +104,7 @@ void *t33_kmalloc_caches[14] = {
 
 void *t33_kmem_cache_alloc_44(void *cache, gfp_t gfp)
 {
-	return kmalloc((unsigned long)cache, t33_gfp(gfp));
+	return fw_kmalloc((unsigned long)cache, t33_gfp(gfp));
 }
 
 /* targets of the objcopy --redefine-sym rewrites in the Kbuild */

@@ -1439,7 +1439,7 @@ int private_kthread_stop(struct task_struct *k) { return kthread_stop(k); }
 
 void *private_vmalloc(unsigned long size)
 {
-	return size >= PAGE_SIZE ? vmalloc(size) : kmalloc(size, GFP_KERNEL);
+	return t33_priv_vmalloc(size);
 }
 void private_vfree(const void *addr)
 {
@@ -1449,7 +1449,7 @@ void private_vfree(const void *addr)
 		kfree(addr);
 }
 void *private_kmalloc(size_t s, gfp_t gfp) { return t33_priv_kmalloc(s, gfp); }
-void private_kfree(void *p) { kfree(p); }
+void private_kfree(void *p) { t33_priv_kfree(p); }
 long private_copy_from_user(void *to, const void __user *from, long size)
 {
 	return copy_from_user(to, from, size);

@@ -121,6 +121,10 @@ bool t33_queue_work_on_44(int cpu, struct workqueue_struct *wq, struct work_stru
 void t33_frame_works_init(void);
 extern unsigned long t33_rmem_base, t33_rmem_size;
 void *t33_priv_kmalloc(size_t s, gfp_t gfp);
+void *t33_priv_vmalloc(size_t s);
+void t33_priv_kfree(void *p);
+int t33_pool_reserve(void);
+void t33_pool_drain(void);
 void t33_priv_dma_cache_sync(struct device *dev, void *vaddr, size_t size,
 			     enum dma_data_direction direction);
 struct net *t33_priv_get_init_net(void);
