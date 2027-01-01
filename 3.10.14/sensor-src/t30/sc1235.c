@@ -48,6 +48,8 @@
 #define SENSOR_SUPPORT_PCLK (54 * 1000 * 1000)
 #define SENSOR_OUTPUT_MAX_FPS 30
 #define SENSOR_OUTPUT_MIN_FPS 5
+/* 0x3e01 / 0x3e02 hold 12 bits */
+#define SC1235_MAX_EXPOSURE_LINES 0xfff
 #define DRIVE_CAPABILITY_2
 
 static int reset_gpio = GPIO_PA(18);
@@ -607,6 +609,9 @@ static int sensor_set_integration_time(struct tx_isp_subdev *sd, int value) {
 	unsigned int expo = value;
 	int ret = 0;
 
+	if (expo > SC1235_MAX_EXPOSURE_LINES)
+		expo = SC1235_MAX_EXPOSURE_LINES;
+
 	ret += sensor_write(sd, 0x3e01, (unsigned char) ((expo >> 4) & 0xff));
 	ret += sensor_write(sd, 0x3e02, (unsigned char) ((expo & 0x0f) << 4));
 	if (expo < 0x50)
@@ -718,6 +723,7 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 	unsigned int pclk = SENSOR_SUPPORT_PCLK;
 	unsigned short hts;
 	unsigned short vts = 0;
+	unsigned short max_expo;
 	unsigned char tmp;
 	unsigned int newformat = 0; //the format is 24.8
 	int ret = 0;
@@ -742,11 +748,13 @@ static int sensor_set_fps(struct tx_isp_subdev *sd, int fps) {
 
 	sensor->video.fps = fps;
 
-
-	sensor->video.attr->max_integration_time_native = vts - 4;
-	sensor->video.attr->integration_time_limit = vts - 4;
+	max_expo = vts - 4;
+	if (max_expo > SC1235_MAX_EXPOSURE_LINES)
+		max_expo = SC1235_MAX_EXPOSURE_LINES;
+	sensor->video.attr->max_integration_time_native = max_expo;
+	sensor->video.attr->integration_time_limit = max_expo;
 	sensor->video.attr->total_height = vts;
-	sensor->video.attr->max_integration_time = vts - 4;
+	sensor->video.attr->max_integration_time = max_expo;
 	ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
 	return ret;
 }

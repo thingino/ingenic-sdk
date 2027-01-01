@@ -1297,6 +1297,11 @@ static int sensor_probe(struct i2c_client *client,
 	struct tx_isp_sensor *sensor;
 	struct tx_isp_sensor_win_setting *wsize;
 
+	if (sensor_resolution != SENSOR_RES_400 && sensor_resolution != SENSOR_RES_300 &&
+	    sensor_resolution != SENSOR_RES_330) {
+		printk("sensor_resolution %d is not supported.\n", sensor_resolution);
+		return -EINVAL;
+	}
 	sensor = (struct tx_isp_sensor *)kzalloc(sizeof(*sensor), GFP_KERNEL);
 	if (!sensor) {
 		printk("Failed to allocate sensor subdev.\n");
