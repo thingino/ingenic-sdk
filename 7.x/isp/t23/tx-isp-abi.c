@@ -1672,7 +1672,8 @@ static int t23_ivdc_event(struct tx_isp_subdev_pad *pad, unsigned int event, voi
 	return ret;
 }
 
-static int t23_ivdc_init(struct tx_isp_subdev *sd, int on)
+static void t23_wrap_outpads(struct tx_isp_subdev *sd, t23_pad_event_t wrap,
+			     t23_pad_event_t *fw)
 {
 	int i;
 
@@ -1680,13 +1681,108 @@ static int t23_ivdc_init(struct tx_isp_subdev *sd, int on)
 		t23_pad_event_t *event = (t23_pad_event_t *)(BLOB(sd, T23_SD_OUTPADS, u8 *) +
 							     i * T23_PAD_SIZE + T23_PAD_EVENT);
 
-		if (*event && *event != t23_ivdc_event) {
-			t23_ivdc_event_fw = *event;
-			*event = t23_ivdc_event;
+		if (*event && *event != wrap) {
+			*fw = *event;
+			*event = wrap;
 		}
 	}
+}
+
+static int t23_ivdc_init(struct tx_isp_subdev *sd, int on)
+{
+	t23_wrap_outpads(sd, t23_ivdc_event, &t23_ivdc_event_fw);
 	t23_ivdc_streams = 0;
 	return t23_ivdc_init_fw(sd, on);
+}
+
+/*
+ * ---- the core's buffer lists, multi-sensor firmware ---------------------------
+ *
+ * Each scaler channel has one list node per buffer, free, queued or in flight.
+ * The done handler takes a node back only if the finished buffer is the oldest
+ * one in flight, but passes the buffer to the frame source either way. Once the
+ * oldest one is never reported (seen with a CPU too slow for the frames), later
+ * buffers are back in user space with their nodes still in flight, until
+ * queueing finds no free node and the firmware uses NULL.
+ *
+ * A buffer being queued is not in the hardware's hands, so free its node first.
+ * Whatever went into the hardware ahead of it will never finish: queue it again.
+ */
+#define T23_PAD_PRIV		0x20	/* of a core output pad: the channel */
+#define T23_CHAN_QUEUED		0xc4	/* struct list_head */
+#define T23_CHAN_IN_FLIGHT	0xcc	/* struct list_head */
+#define T23_CHAN_FREE		0xd4	/* struct list_head */
+/* every main stream buffer over the IVDC has this address */
+#define T23_IVDC_ADDR		0x80000000
+
+struct t23_buf_node {
+	struct list_head list;
+	u32 addr;
+};
+
+static int (*t23_core_init_fw)(struct tx_isp_subdev *sd, int on);
+static t23_pad_event_t t23_core_event_fw;
+
+static int t23_reclaim_node(u8 *chan, u32 addr)
+{
+	struct list_head *queued = (void *)(chan + T23_CHAN_QUEUED);
+	struct list_head *flight = (void *)(chan + T23_CHAN_IN_FLIGHT);
+	struct list_head *unused = (void *)(chan + T23_CHAN_FREE);
+	struct t23_buf_node *node;
+	LIST_HEAD(skipped);
+
+	/* the lists are set up with the channel's first buffers */
+	if (!unused->next)
+		return 0;
+
+	if (addr != T23_IVDC_ADDR) {
+		list_for_each_entry(node, flight, list) {
+			if (node->addr == addr) {
+				list_cut_before(&skipped, flight, &node->list);
+				list_splice(&skipped, queued);
+				goto reclaim;
+			}
+		}
+		list_for_each_entry(node, queued, list) {
+			if (node->addr == addr)
+				goto reclaim;
+		}
+	}
+	if (!list_empty(unused))
+		return 0;
+	node = list_first_entry_or_null(flight, struct t23_buf_node, list);
+	if (!node)
+		node = list_first_entry_or_null(queued, struct t23_buf_node, list);
+	if (!node)
+		return -ENOBUFS;
+reclaim:
+	list_move_tail(&node->list, unused);
+	pr_warn_ratelimited("t23-isp: buffer %08x queued with its node still in use\n",
+			    addr);
+	return 0;
+}
+
+static int t23_core_event(struct tx_isp_subdev_pad *pad, unsigned int event, void *data)
+{
+	u8 *chan = BLOB(pad, T23_PAD_PRIV, u8 *);
+
+	if (event == TX_ISP_EVENT_FRAME_CHAN_QUEUE_BUFFER && chan && data) {
+		unsigned long flags;
+		int ret;
+
+		local_irq_save(flags);
+		ret = t23_reclaim_node(chan, ((u32 *)data)[2]);
+		local_irq_restore(flags);
+		if (ret)
+			return ret;
+	}
+	return t23_core_event_fw(pad, event, data);
+}
+
+static int t23_core_init(struct tx_isp_subdev *sd, int on)
+{
+	t23_wrap_outpads(sd, t23_core_event, &t23_core_event_fw);
+	return t23_core_init_fw(sd, on);
 }
 
 static void t23_ms_ops_init(void)
@@ -1695,6 +1791,8 @@ static void t23_ms_ops_init(void)
 	t23_core_ops.interrupt_service_routine = t23_core_isr;
 	t23_ivdc_init_fw = t23_ivdc_core_ops.init;
 	t23_ivdc_core_ops.init = t23_ivdc_init;
+	t23_core_init_fw = t23_core_ops.init;
+	t23_core_ops.init = t23_core_init;
 }
 #else
 static void t23_ms_ops_init(void) {}
