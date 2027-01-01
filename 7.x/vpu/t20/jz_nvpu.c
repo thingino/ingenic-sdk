@@ -4,6 +4,7 @@
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/of.h>
@@ -50,11 +51,11 @@ struct jz_vpu {
 static long vpu_reset(struct device *dev)
 {
 	struct jz_vpu *vpu = dev_get_drvdata(dev);
-	int timeout = 0x7ffffff;
+	int timeout = 0x7fff;
 	unsigned int srbc = cpm_inl(vpu, CPM_SRBC);
 
 	cpm_set_bit(vpu, CPM_VPU_STP(vpu->vpu.id), CPM_SRBC);
-	while (!(cpm_inl(vpu, CPM_SRBC) & (1 << CPM_VPU_ACK(vpu->vpu.id))) && --timeout);
+	while (!(cpm_inl(vpu, CPM_SRBC) & (1 << CPM_VPU_ACK(vpu->vpu.id))) && --timeout) udelay(20);
 
 	if (timeout == 0) {
 		dev_warn(vpu->vpu.dev, "[%d:%d] wait stop ack timeout\n",
