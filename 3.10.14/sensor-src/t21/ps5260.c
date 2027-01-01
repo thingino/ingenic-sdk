@@ -68,6 +68,11 @@ static int pwdn_gpio = -1;
 module_param(pwdn_gpio, int, S_IRUGO);
 MODULE_PARM_DESC(pwdn_gpio, "Power down GPIO NUM");
 
+/* GPIOs this module actually owns: requested in g_chip_ident(), released in
+ * remove() only when held, so a module reload never frees a line it does not
+ * own and never leaves one requested. */
+static bool reset_gpio_held;
+
 static int sensor_gpio_func = DVP_PA_HIGH_10BIT;
 module_param(sensor_gpio_func, int, S_IRUGO);
 MODULE_PARM_DESC(sensor_gpio_func, "Sensor GPIO function");
@@ -740,18 +745,20 @@ static int sensor_g_chip_ident(struct tx_isp_subdev *sd,
 	  printk("gpio request fail %d\n",pwdn_gpio);
 	  }
 	  }*/
-	if (reset_gpio != -1) {
+	if (reset_gpio != -1 && !reset_gpio_held) {
 		ret = private_gpio_request(reset_gpio,"sensor_reset");
-		if (!ret) {
-			private_gpio_direction_output(reset_gpio, 1);
-			private_msleep(5);
-			private_gpio_direction_output(reset_gpio, 0);
-			private_msleep(10);
-			private_gpio_direction_output(reset_gpio, 1);
-			private_msleep(20);
-		} else {
+		if (!ret)
+			reset_gpio_held = true;
+		else
 			printk("gpio request fail %d\n",reset_gpio);
-		}
+	}
+	if (reset_gpio_held) {
+		private_gpio_direction_output(reset_gpio, 1);
+		private_msleep(5);
+		private_gpio_direction_output(reset_gpio, 0);
+		private_msleep(10);
+		private_gpio_direction_output(reset_gpio, 1);
+		private_msleep(20);
 	}
 
 	ret = sensor_detect(sd, &ident);
@@ -970,10 +977,10 @@ static int sensor_remove(struct i2c_client *client)
 	struct tx_isp_subdev *sd = private_i2c_get_clientdata(client);
 	struct tx_isp_sensor *sensor = tx_isp_get_subdev_hostdata(sd);
 
-	if (reset_gpio != -1)
+	if (reset_gpio_held) {
 		private_gpio_free(reset_gpio);
-	if (pwdn_gpio != -1)
-		private_gpio_free(pwdn_gpio);
+		reset_gpio_held = false;
+	}
 
 	private_clk_disable(sensor->mclk);
 	private_clk_put(sensor->mclk);
