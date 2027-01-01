@@ -1610,6 +1610,7 @@ static int sc630ai_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc630ai_attr.again.max = 440536;
 		sc630ai_attr.again.min = 0;
 		sc630ai_attr.again.apply_delay = 2;
+		sc630ai_attr.sensor_ctrl.alloc_again = sc630ai_alloc_again;
 
 		sc630ai_attr.integration_time.value = 0xb60;
 		sc630ai_attr.integration_time.max = 800 - 4;
@@ -1655,6 +1656,7 @@ static int sc630ai_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc630ai_attr.again.max = 195872;
 		sc630ai_attr.again.min = 0;
 		sc630ai_attr.again.apply_delay = 2;
+		sc630ai_attr.sensor_ctrl.alloc_again = sc630ai_alloc_again_dag;
 
 		sc630ai_attr.integration_time.value = 0xb60;
 		sc630ai_attr.integration_time.max = 1500 - 4;
