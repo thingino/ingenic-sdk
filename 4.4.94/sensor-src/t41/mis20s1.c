@@ -1815,7 +1815,7 @@ static int mis20s1_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 
 	ret += mis20s1_write(sd, 0x310f, (unsigned char) (vts & 0xff));

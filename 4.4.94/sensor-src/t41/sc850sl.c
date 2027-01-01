@@ -1925,7 +1925,7 @@ static int sc850sl_set_fps(struct tx_isp_subdev *sd, int fps)
 		return -1;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 	ret = sc850sl_write(sd, 0x320f, (unsigned char)(vts & 0xff));
 	ret += sc850sl_write(sd, 0x320e, (unsigned char)(vts >> 8));
 	if (0 != ret) {

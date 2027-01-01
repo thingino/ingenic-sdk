@@ -719,7 +719,7 @@ static int os04j10_set_fps(struct tx_isp_subdev *sd, int fps)
 		ISP_ERROR("err: os04j10 read err\n");
 		return -1;
 	}
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 	vb = vts - vts_old + vb_old;
 	printk("-----hts=%d,vts=%d,vb=%d,fps=%d-----",hts, vts, vb, (((fps >> 16) & 0xffff)/(fps & 0xffff)));
 	ret = os04j10_write(sd, 0x15, (unsigned char)(vb & 0xff));

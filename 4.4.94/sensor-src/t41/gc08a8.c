@@ -1127,7 +1127,7 @@ static int gc08a8_set_fps(struct tx_isp_subdev *sd, int fps)
 	if (ret < 0)
 		return -1;
 	hts = ((hts << 8) | tmp) << 1;
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 	ret = gc08a8_write(sd, 0x0340, (unsigned char) ((vts >> 8) & 0xff));
 	ret += gc08a8_write(sd, 0x0341, (unsigned char) (vts & 0xff));
 	if (ret < 0)

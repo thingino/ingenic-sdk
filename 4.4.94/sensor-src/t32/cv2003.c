@@ -1372,7 +1372,7 @@ static int cv2003_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	cv2003_write(sd, 0x3020, (unsigned char) (vts & 0xff));
 	cv2003_write(sd, 0x3021, (unsigned char) (vts >> 8));

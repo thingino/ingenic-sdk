@@ -1480,7 +1480,7 @@ static int sc8238_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	sc8238_write(sd, 0x320f, (unsigned char) (vts & 0xff));
 	sc8238_write(sd, 0x320e, (unsigned char) (vts >> 8));

@@ -1055,7 +1055,7 @@ static int imx415_set_fps(struct tx_isp_subdev *sd, int fps)
         return ret;
     }
 
-    vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+    vts = sensor_fps_scale(sclk, hts, fps);
 
     ret += imx415_write(sd, 0x3001, 0x01);
     ret += imx415_write(sd, 0x3026, (unsigned char)((vts & 0xf0000) >> 16));

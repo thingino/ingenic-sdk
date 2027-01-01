@@ -2004,7 +2004,7 @@ static int ar0246_set_fps(struct tx_isp_subdev *sd, int fps)
         return ret;
     }
 
-    vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+    vts = sensor_fps_scale(sclk, hts, fps);
 
     printk("hts=%d,vts=%d,fps=%d\n", hts, vts, ((fps >> 16) & 0xffff)/(fps & 0xffff));
     ar0246_write(sd, 0x300a, (uint16_t)vts);

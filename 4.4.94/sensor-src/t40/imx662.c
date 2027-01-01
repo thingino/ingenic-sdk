@@ -898,7 +898,7 @@ static int imx662_set_fps(struct tx_isp_subdev *sd, int fps)
         ret += imx662_read(sd, 0x302d, &value);
         hmax = (value << 8) | hmax;
 
-        vmax = pclk * (fps & 0xffff) / hmax / ((fps & 0xffff0000) >> 16);
+        vmax = sensor_fps_scale(pclk, hmax, fps);
         ret += imx662_write(sd, 0x3028, vmax & 0xff);
         ret += imx662_write(sd, 0x3029, (vmax >> 8) & 0xff);
         ret += imx662_write(sd, 0x302a, (vmax >> 16) & 0x0f);
