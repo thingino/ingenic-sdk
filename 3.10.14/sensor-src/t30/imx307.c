@@ -53,6 +53,30 @@ static int pwdn_gpio = -1;
 module_param(pwdn_gpio, int, S_IRUGO);
 MODULE_PARM_DESC(pwdn_gpio, "Power down GPIO NUM");
 
+/*
+ * Boot time tuning (fast boot cameras). The defaults keep the vendor timing.
+ * reset_ms: XCLR low and high time around the reset pulse.
+ * init_delay_ms: the waits of the init table (-1 = table values). They lie
+ * between register writes while the sensor is still in standby.
+ */
+static int reset_ms = 50;
+module_param(reset_ms, int, S_IRUGO);
+MODULE_PARM_DESC(reset_ms, "Reset pulse low/high time in ms (default 50)");
+
+static int init_delay_ms = -1;
+module_param(init_delay_ms, int, S_IRUGO);
+MODULE_PARM_DESC(init_delay_ms, "Init table delays in ms (-1 = table values)");
+
+static void sensor_delay_ms(int ms)
+{
+	if (ms <= 0)
+		return;
+	if (ms < 20)
+		usleep_range(ms * 1000, ms * 1000 + 200);
+	else
+		msleep(ms);
+}
+
 struct regval_list {
     uint16_t reg_num;
     unsigned char value;
@@ -357,7 +381,7 @@ static int sensor_write_array(struct tx_isp_subdev *sd, struct regval_list *vals
 	int ret;
 	while (vals->reg_num != SENSOR_REG_END) {
 		if (vals->reg_num == SENSOR_REG_DELAY) {
-			msleep(vals->value);
+			sensor_delay_ms(init_delay_ms >= 0 ? init_delay_ms : vals->value);
 		} else {
 			ret = sensor_write(sd, vals->reg_num, vals->value);
 			if (ret < 0)
@@ -603,9 +627,9 @@ static int sensor_g_chip_ident(struct tx_isp_subdev *sd,
 		ret = private_gpio_request(reset_gpio,"sensor_reset");
 		if (!ret) {
 			private_gpio_direction_output(reset_gpio, 0);
-			private_msleep(50);
+			sensor_delay_ms(reset_ms);
 			private_gpio_direction_output(reset_gpio, 1);
-			private_msleep(50);
+			sensor_delay_ms(reset_ms);
 		} else {
 			printk("gpio request fail %d\n",reset_gpio);
 		}
