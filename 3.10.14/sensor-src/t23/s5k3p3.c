@@ -1473,7 +1473,7 @@ static int s5k3p3_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 	s5k3p3_write(sd, 0x602A, 0x0340);
 	s5k3p3_write(sd, 0x6F12, vts);
 

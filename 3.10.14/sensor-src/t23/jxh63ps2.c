@@ -651,7 +651,7 @@ static int jxh63ps2_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	ret += jxh63ps2_write(sd, 0x22, (unsigned char)(vts & 0xff));
 	ret += jxh63ps2_write(sd, 0x23, (unsigned char)(vts >> 8));

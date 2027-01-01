@@ -1222,7 +1222,7 @@ static int sc3332_set_fps(struct tx_isp_subdev *sd, int fps)
         return ret;
     }
 
-    vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+    vts = sensor_fps_scale(sclk, hts, fps);
     /* ISP_WARNING("hts=%d,vts=%d,fps=0x%x,fps_num=%d,fps_den=%d\n", hts, vts, fps, ((fps >> 16) & 0xffff), (fps & 0xffff)); */
 
     sc3332_write(sd, 0x320f, (unsigned char) (vts & 0xff));
