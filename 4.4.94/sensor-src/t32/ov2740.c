@@ -1141,7 +1141,7 @@ static int ov2740_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);\
+	vts = sensor_fps_scale(sclk, hts, fps);\
 
 	ov2740_write(sd, 0x380e, (unsigned char) (vts >> 8));
 	ov2740_write(sd, 0x380f, (unsigned char) (vts & 0xff));

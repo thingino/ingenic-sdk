@@ -1384,7 +1384,7 @@ static int gc5603_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	gc5603_write(sd, 0x0340, (unsigned char) ((vts >> 8) & 0x3f));
 	gc5603_write(sd, 0x0341, (unsigned char) (vts & 0xff));

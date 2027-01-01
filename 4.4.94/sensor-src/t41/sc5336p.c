@@ -788,7 +788,7 @@ static int sc5336p_set_fps(struct tx_isp_subdev *sd, int fps)
 	hts = hts << 1;
 
 	printk("----set_fps is start------\n");
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 	ret = sc5336p_write(sd, 0x320f, (unsigned char)(vts & 0xff));
 	ret += sc5336p_write(sd, 0x320e, (unsigned char)(vts >> 8));
 	printk("----set_fps is end------\n");

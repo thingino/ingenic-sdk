@@ -771,7 +771,7 @@ static int sensor_set_fps(struct tx_isp_sensor *sensor, int fps)
 		return ret;
 	}
 
-	vts = pclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(pclk, hts, fps);
 
 	/*printk("info: vts = %d\n", vts);*/
 	ret += sensor_write(sd, 0x380f, vts & 0xff);

@@ -906,7 +906,7 @@ static int os02h10_set_fps(struct tx_isp_subdev *sd, int fps)
 	hts = (hts << 8) + val; /* frame width = hts*8 */
 
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
     vb=vts-1125;
 	ret = os02h10_write(sd, 0x06, (unsigned char)(vb & 0xff));
 	ret += os02h10_write(sd, 0x05, (unsigned char)(vb >> 8));

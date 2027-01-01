@@ -640,7 +640,7 @@ static int gc2083s1_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 	hts = (((hts << 8) + tmp) << 1);
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	ret += gc2083s1_write(sd, 0x0d41, (unsigned char)(vts & 0xff));
 	ret += gc2083s1_write(sd, 0x0d42, (unsigned char)(vts >> 8));

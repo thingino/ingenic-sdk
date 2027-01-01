@@ -1492,7 +1492,7 @@ static int imx179_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	ret += imx179_write(sd, 0x0104, 0x01);
 	ret += imx179_write(sd, 0x0340, (unsigned char)((vts & 0xff00) >> 8));

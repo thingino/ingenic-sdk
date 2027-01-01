@@ -1373,7 +1373,7 @@ static int gc2063_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16) + 4;
+	vts = sensor_fps_scale(sclk, hts, fps) + 4;
 
 	gc2063_write(sd, 0x41, (unsigned char) (vts >> 8));
 	gc2063_write(sd, 0x42, (unsigned char) (vts & 0xff));

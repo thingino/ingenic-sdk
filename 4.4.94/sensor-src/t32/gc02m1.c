@@ -1658,7 +1658,7 @@ static int gc02m1_set_fps(struct tx_isp_subdev *sd, int fps)
 		return ret;
 	}
 
-	vts = sclk * (fps & 0xffff) / hts / ((fps & 0xffff0000) >> 16);
+	vts = sensor_fps_scale(sclk, hts, fps);
 
 	gc02m1_write(sd, 0x41, (unsigned char) ((vts >> 8) & 0x3f));
 	gc02m1_write(sd, 0x42, (unsigned char) (vts & 0xff));
