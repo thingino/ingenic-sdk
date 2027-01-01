@@ -59,14 +59,14 @@ region, and `ispmem=` on the T10/T20) and `android_logger.ko` (`/dev/log_*`).
 on the kernel's `ingenic-sadc` IIO driver, and on the T32 and T33 `/dev/temp`
 (the vendor jz_temp ioctl) on its temperature channel.
 
-The T32, T33, T40 and T41 get `mpsys_driver.ko`: the vendor multi-process
-object (`/dev/mpsys_data`, libimp's frame and encoder sharing between a
-primary and secondary processes; on the T40/T41 also `/dev/nna_lock` (mpsys_utils),
-blocks of an `nmem=<n>M@<hex>` region and a global lock, created only when
-`nmem=` is on the command line) with an adapter in the same style as the
-ISP's (`mpsys-abi.c`, `mpsys-fwc.c`). The T32, T33, T40 and T41 get `i2d.ko`
-(`/dev/i2d`, libimp's rotation, mirror and flip on the I2D block), from the
-vendor 4.4.94 drivers.
+The T32, T33, T40 and T41 get `mpsys_driver.ko`: `/dev/mpsys_data`, libimp's
+frame and encoder sharing between a primary and secondary processes, and on the
+T40/T41 `/dev/nna_lock`, the NNA libraries' blocks of the `nmem=<size>@<base>`
+region and their global lock. `/dev/nna_lock` is created only when the kernel
+reserved a usable `nmem=` region.
+
+The T32, T33, T40 and T41 get `i2d.ko` (`/dev/i2d`, libimp's rotation, mirror
+and flip on the I2D block), from the vendor 4.4.94 drivers.
 
 The closed ISP firmware is the vendor object, unmodified. The adapter
 (`tx-isp-abi.c`, `txx-funcs.c`, `tx-isp-fwc*.c`) redirects its imports whose
