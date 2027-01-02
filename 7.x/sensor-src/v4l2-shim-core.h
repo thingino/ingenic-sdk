@@ -30,6 +30,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/units.h>
+#include <linux/version.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
@@ -213,6 +214,13 @@ static unsigned int shim_core_gain_token(struct shim_core *c, u32 isp_gain)
 	return i;
 }
 
+/* 7.4 added the client info argument to the pad ops (7eef49c16461, v7.4-rc1) */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#define shim_core_set_fmt(sd, st, fmt)	(sd)->ops->pad->set_fmt(sd, NULL, st, fmt)
+#else
+#define shim_core_set_fmt(sd, st, fmt)	(sd)->ops->pad->set_fmt(sd, st, fmt)
+#endif
+
 static int shim_core_read_format(struct shim_core *c)
 {
 	struct v4l2_subdev_format fmt = { .which = V4L2_SUBDEV_FORMAT_ACTIVE };
@@ -225,7 +233,7 @@ static int shim_core_read_format(struct shim_core *c)
 			/* the state lock is held: read the format from the state itself */
 			fmt.format = *v4l2_subdev_state_get_format(st, 0);
 			fmt.format.code = c->force_code;
-			c->vsd->ops->pad->set_fmt(c->vsd, NULL, st, &fmt);
+			shim_core_set_fmt(c->vsd, st, &fmt);
 			v4l2_subdev_unlock_state(st);
 		}
 		memset(&fmt, 0, sizeof(fmt));
