@@ -46,6 +46,7 @@ struct channel_list {
 	bool				tlb_flag;
 	bool				private_tlb_flag;
 	struct channel_tlb_pidmanager	*tlb_pidmanager;
+	struct file			*file;		/* file that requested the channel */
 };
 
 struct free_channel_list {
@@ -64,6 +65,9 @@ enum vpu_phase {
 };
 
 #define FIND_VPU_TRY_TIME_THRESHOLD (10)
+/* how long soc_vpu_request() waits for a specific VPU id to become free
+ * (2 ms per former retry) */
+#define FIND_VPU_WAIT_MS (FIND_VPU_TRY_TIME_THRESHOLD * 2)
 
 struct vpu_list {
 	struct list_head	list;		/* the list of this struct list */
@@ -72,6 +76,7 @@ struct vpu_list {
 	int			user_cnt;	/* the child vpu use times */
 	pid_t			tgid;		/* current process id */
 	pid_t			pid;		/* current thread id */
+	struct file		*file;		/* file of the last requester */
 	spinlock_t		slock;
 };
 
@@ -79,6 +84,7 @@ struct free_vpu_list {
 	struct list_head	fvlist_head;
 	struct completion	vdone;		/* channel complete */
 	spinlock_t		slock;		/* done lock */
+	wait_queue_head_t	vwq;		/* a vpu went back to the list */
 };
 
 struct soc_channel {
