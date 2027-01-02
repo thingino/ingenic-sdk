@@ -599,15 +599,80 @@ static struct clk *t41_dt_clk(int i)
 /* the handles clk_get() gave out: a second put of one is dropped, what is left is put at exit */
 static DEFINE_XARRAY(t41_clks);
 
+/*
+ * Handles that are taken again on every start and never given back:
+ * ispcore_set_clk_parent() takes a "mux_*" clock and, with the firmware's
+ * own clk_get(), the parent it wants for it each time the core is
+ * activated, and a sensor driver takes "mux_cim" each time it is
+ * identified. They are only arguments of clk_set_parent(), clk_get_rate()
+ * and clk_set_rate(). One handle per name is kept and handed out again; it
+ * is put when the module exits.
+ */
+#define T41_CLK_SHARED	8
+
+static struct {
+	char id[16];
+	struct clk *clk;
+} t41_clk_shared[T41_CLK_SHARED];
+static DEFINE_MUTEX(t41_clk_shared_lock);
+
+struct clk *t41_clk_shared_get(const char *id)
+{
+	struct clk *clk;
+	int i, free = -1;
+
+	if (!id || strlen(id) >= sizeof(t41_clk_shared[0].id))
+		return clk_get(NULL, id);
+
+	mutex_lock(&t41_clk_shared_lock);
+	for (i = 0; i < T41_CLK_SHARED; i++) {
+		if (!t41_clk_shared[i].clk) {
+			if (free < 0)
+				free = i;
+		} else if (!strcmp(t41_clk_shared[i].id, id)) {
+			clk = t41_clk_shared[i].clk;
+			goto out;
+		}
+	}
+	/* a firmware-owned dev would be read past the end of its object */
+	clk = clk_get(NULL, id);
+	if (!IS_ERR(clk) && free >= 0) {
+		strscpy(t41_clk_shared[free].id, id, sizeof(t41_clk_shared[free].id));
+		t41_clk_shared[free].clk = clk;
+	}
+out:
+	mutex_unlock(&t41_clk_shared_lock);
+	return clk;
+}
+
+static void t41_clk_shared_put(void)
+{
+	int i;
+
+	mutex_lock(&t41_clk_shared_lock);
+	for (i = 0; i < T41_CLK_SHARED; i++) {
+		if (!t41_clk_shared[i].clk)
+			continue;
+		clk_put(t41_clk_shared[i].clk);
+		t41_clk_shared[i].clk = NULL;
+	}
+	mutex_unlock(&t41_clk_shared_lock);
+}
+
 static struct clk *priv_clk_get(struct device *dev, const char *id)
 {
-	/* a firmware-owned dev would be read past the end of its object */
-	struct clk *clk = clk_get(NULL, id);
+	struct clk *clk;
 
+	if (id && !strncmp(id, "mux_", 4)) {
+		clk = t41_clk_shared_get(id);
+	} else {
+		/* a firmware-owned dev would be read past the end of its object */
+		clk = clk_get(NULL, id);
+		if (!IS_ERR(clk))
+			xa_store(&t41_clks, (unsigned long)clk, clk, GFP_KERNEL);
+	}
 	if (IS_ERR(clk))
 		pr_warn("t41-isp: no clock \"%s\" (%ld)\n", id ? id : "?", PTR_ERR(clk));
-	else
-		xa_store(&t41_clks, (unsigned long)clk, clk, GFP_KERNEL);
 	return clk;
 }
 
@@ -1929,6 +1994,7 @@ void tx_isp_abi_exit(void)
 			clk_put(c);
 		xa_destroy(&t41_clks);
 	}
+	t41_clk_shared_put();
 	t41_pins_put();
 
 	for (i = 0; i < ARRAY_SIZE(t41_clk_lookups); i++) {

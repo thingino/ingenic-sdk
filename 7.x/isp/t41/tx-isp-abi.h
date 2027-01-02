@@ -82,6 +82,7 @@ struct class *t41_class_create_44(struct module *owner, const char *name,
 void t41_class_destroy_44(struct class *c);
 struct clk *t41_clk_get_44(struct device *dev, const char *id);
 int t41_clk_set_parent_44(struct clk *clk, struct clk *parent);
+struct clk *t41_clk_shared_get(const char *id);
 void t41_warn_slowpath_null_44(const char *file, int line);
 int t41_dma_alloc_from_coherent_44(struct device *dev, ssize_t size,
 				   dma_addr_t *handle, void **ret);
